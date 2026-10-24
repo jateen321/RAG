@@ -175,6 +175,10 @@ discarding successful videos. Transcript selection prefers manually created
 captions over auto-generated captions, with Hindi then English preferred within
 each category.
 
+YouTube metadata, caption-list, and transcript-fetch requests retry rate limits
+(HTTP 429) and temporary service errors (HTTP 503) up to five attempts, waiting
+30, 60, 120, then 240 seconds between attempts. Other errors are not retried.
+
 Each transcript chunk stores its start/end timestamps, video ID and title,
 channel, source URL, transcript language/type, and playlist identity/position
 when applicable.

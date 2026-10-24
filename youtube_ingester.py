@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from html import unescape
+import logging
 import re
+import time
 from urllib.parse import parse_qs, urlparse
 
 from config import (
@@ -25,8 +27,11 @@ from indexer import _content_hash, index_chunks, is_keyed_document_indexed
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}
 PREFERRED_LANGUAGES = ("hi", "en")
 CHANNEL_VIDEO_LIMIT = 50
+YOUTUBE_RETRY_ATTEMPTS = 5
+YOUTUBE_RETRY_BASE_DELAY_SECONDS = 30
 _CHANNEL_PATH_PREFIXES = {"channel", "c", "user"}
 _HTML_TAG = re.compile(r"<[^>]+>")
+_logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -120,6 +125,51 @@ def _select_transcript(transcript_list):
         if candidates:
             return candidates[0]
     raise ValueError("No transcript is available for this video.")
+
+
+def _is_retryable_youtube_error(error: Exception) -> bool:
+    """Retry YouTube rate limits and temporary HTTP 503 responses only."""
+    error_name = type(error).__name__.casefold()
+    if error_name in {"toomanyrequests", "ipblocked", "serviceunavailable"}:
+        return True
+
+    response = getattr(error, "response", None)
+    status_code = getattr(error, "status_code", None) or getattr(
+        response, "status_code", None
+    )
+    if status_code in {429, 503}:
+        return True
+
+    # youtube-transcript-api wraps HTTP errors in YouTubeRequestFailed and keeps
+    # the status in its `reason` string rather than exposing a status attribute.
+    reason = str(getattr(error, "reason", "") or error).casefold()
+    return bool(
+        re.search(r"\b429\b", reason)
+        or "too many requests" in reason
+        or re.search(r"\b503\b", reason)
+        or "service unavailable" in reason
+    )
+
+
+def _retry_youtube_request(operation, *, context: str):
+    """Retry transient YouTube request failures with bounded exponential waits."""
+    for attempt in range(1, YOUTUBE_RETRY_ATTEMPTS + 1):
+        try:
+            return operation()
+        except Exception as exc:
+            if not _is_retryable_youtube_error(exc) or attempt == YOUTUBE_RETRY_ATTEMPTS:
+                raise
+
+            delay = YOUTUBE_RETRY_BASE_DELAY_SECONDS * (2 ** (attempt - 1))
+            _logger.warning(
+                "%s failed with %s; retrying attempt %d/%d in %d seconds",
+                context,
+                type(exc).__name__,
+                attempt + 1,
+                YOUTUBE_RETRY_ATTEMPTS,
+                delay,
+            )
+            time.sleep(delay)
 
 
 def _clean_snippet(text: str) -> str:
@@ -283,8 +333,16 @@ def _index_video(
     if is_keyed_document_indexed(video_id, "youtube", owner_id):
         return VideoResult(video_id, title, "already_indexed")
 
-    transcript = _select_transcript(YouTubeTranscriptApi().list(video_id))
-    fetched = transcript.fetch()
+    transcript_api = YouTubeTranscriptApi()
+    transcript_list = _retry_youtube_request(
+        lambda: transcript_api.list(video_id),
+        context=f"Listing captions for YouTube video {video_id}",
+    )
+    transcript = _select_transcript(transcript_list)
+    fetched = _retry_youtube_request(
+        transcript.fetch,
+        context=f"Fetching captions for YouTube video {video_id}",
+    )
     chunks = _transcript_chunks(fetched, video_id=video_id)
     if not chunks:
         raise ValueError("The selected transcript did not contain usable text.")
@@ -324,7 +382,10 @@ def ingest_youtube(url: str, owner_id: str | None = None) -> dict:
         # The Videos tab lists newest first, so this keeps the latest uploads.
         options["playlist_items"] = f"1:{CHANNEL_VIDEO_LIMIT}"
     with YoutubeDL(options) as ydl:
-        raw = ydl.extract_info(url, download=False)
+        raw = _retry_youtube_request(
+            lambda: ydl.extract_info(url, download=False),
+            context="Retrieving YouTube source metadata",
+        )
         info = ydl.sanitize_info(raw) if raw else None
     if not info:
         raise ValueError("YouTube metadata could not be retrieved for this URL.")

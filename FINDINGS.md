@@ -1625,3 +1625,9 @@ backend.
 `TEXT_RETRIEVAL`, both at 1024 dimensions. The default collection is
 `hindi_textbook_nova_1024`, separate from the existing Gemini-vector collection; the corpus must
 be re-indexed before retrieval can use Nova vectors.
+
+## 59. YouTube transcript errors hide HTTP status in library exceptions (2026-10-24)
+
+🟢 **Dependency-verified:** the installed `youtube-transcript-api` maps HTTP 429 to `IpBlocked` and
+wraps other HTTP errors in `YouTubeRequestFailed`, storing the status in its `reason` text. Retry
+classification must handle both the named rate-limit exception and the wrapped 503 status.
