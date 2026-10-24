@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from config import EMBEDDING_MODEL, LLM_MODEL
 from indexer import _embed_texts
+from embedding_client import get_embedding_client
 from llm_client import get_client
 from youtube_ingester import (
     TranscriptChunkConfig,
@@ -150,7 +151,9 @@ def _retrieval_metrics(chunks: list[dict], questions: list[EvalQuestion]) -> dic
             "end_seconds": chunk["end_seconds"],
         } for chunk in chunks],
     )
-    query_embeddings = _embed_texts([question.question for question in questions])
+    query_embeddings = get_embedding_client().embed_queries(
+        [question.question for question in questions]
+    )
 
     reciprocal_ranks = []
     hits = {1: 0, 3: 0, 5: 0}

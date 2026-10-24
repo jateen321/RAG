@@ -1618,3 +1618,10 @@ fails before reaching the application.
 `Caddyfile` declares separate site blocks for both. Check Caddy logs to confirm whether the
 duplicate site address is the startup error; the app-domain block already proxies `/api/*` to the
 backend.
+
+## 58. Nova embeddings use a separate 1024-dimensional collection (2026-10-24)
+
+🟢 **Code-verified:** document chunks use Nova `GENERIC_INDEX` embeddings and search queries use
+`TEXT_RETRIEVAL`, both at 1024 dimensions. The default collection is
+`hindi_textbook_nova_1024`, separate from the existing Gemini-vector collection; the corpus must
+be re-indexed before retrieval can use Nova vectors.
