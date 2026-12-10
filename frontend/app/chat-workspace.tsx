@@ -6,16 +6,16 @@ import { AnswerMarkdown } from './answer-markdown';
 import { AuthSession, useAuth } from './auth-gate';
 
 const API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || 'http://localhost:8000';
-// Side panels default to a share of the window so the answer keeps ~60% of it:
-// library 18% + sources 22%. A width the user drags is kept instead.
-const LIBRARY_WIDTH_RATIO = 0.18;
+// Side panels default to a share of the window so the answer keeps ~63% of it:
+// library 15% + sources 22%. A width the user drags is kept instead.
+const LIBRARY_WIDTH_RATIO = 0.15;
 const EVIDENCE_WIDTH_RATIO = 0.22;
 const DEFAULT_EVIDENCE_WIDTH = 280;
 const MIN_EVIDENCE_WIDTH = 240;
 const MAX_EVIDENCE_WIDTH = 520;
 const EVIDENCE_WIDTH_STEP = 16;
-const DEFAULT_LIBRARY_WIDTH = 230;
-const MIN_LIBRARY_WIDTH = 200;
+const DEFAULT_LIBRARY_WIDTH = 200;
+const MIN_LIBRARY_WIDTH = 180;
 const MAX_LIBRARY_WIDTH = 480;
 const DEFAULT_HISTORY_HEIGHT = 230;
 const MIN_HISTORY_HEIGHT = 96;
@@ -922,7 +922,7 @@ export default function ChatWorkspace() {
         </div>
 
         <button className="new-chat" type="button" onClick={startNewConversation}>
-          <span aria-hidden="true">＋</span> New conversation
+          <span aria-hidden="true">＋</span> New chat
         </button>
 
         <div className="history-heading">{isAuthenticated ? 'Recent conversations' : 'Guest session'}</div>
