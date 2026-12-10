@@ -6,12 +6,16 @@ import { AnswerMarkdown } from './answer-markdown';
 import { AuthSession, useAuth } from './auth-gate';
 
 const API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || 'http://localhost:8000';
-const DEFAULT_EVIDENCE_WIDTH = 320;
-const MIN_EVIDENCE_WIDTH = 260;
+// Side panels default to a share of the window so the answer keeps ~60% of it:
+// library 18% + sources 22%. A width the user drags is kept instead.
+const LIBRARY_WIDTH_RATIO = 0.18;
+const EVIDENCE_WIDTH_RATIO = 0.22;
+const DEFAULT_EVIDENCE_WIDTH = 280;
+const MIN_EVIDENCE_WIDTH = 240;
 const MAX_EVIDENCE_WIDTH = 520;
 const EVIDENCE_WIDTH_STEP = 16;
-const DEFAULT_LIBRARY_WIDTH = 280;
-const MIN_LIBRARY_WIDTH = 220;
+const DEFAULT_LIBRARY_WIDTH = 230;
+const MIN_LIBRARY_WIDTH = 200;
 const MAX_LIBRARY_WIDTH = 480;
 const DEFAULT_HISTORY_HEIGHT = 230;
 const MIN_HISTORY_HEIGHT = 96;
@@ -25,6 +29,10 @@ type ResizePointerEvent = {
   currentTarget: HTMLDivElement;
   pointerId: number;
 };
+
+function ratioWidth(viewportWidth: number, ratio: number, min: number, max: number) {
+  return Math.round(Math.min(max, Math.max(min, viewportWidth * ratio)));
+}
 
 function evidenceWidthLimit(viewportWidth: number, libraryCollapsed: boolean, libraryWidth: number) {
   const availableWidth = viewportWidth - (libraryCollapsed ? 0 : libraryWidth) - 480;
@@ -276,6 +284,8 @@ export default function ChatWorkspace() {
   const [contextMaxWidth, setContextMaxWidth] = useState(MAX_EVIDENCE_WIDTH);
   const [contextResizing, setContextResizing] = useState(false);
   const [libraryWidth, setLibraryWidth] = useState(DEFAULT_LIBRARY_WIDTH);
+  const libraryResizedByUser = useRef(false);
+  const evidenceResizedByUser = useRef(false);
   const [libraryMaxWidth, setLibraryMaxWidth] = useState(MAX_LIBRARY_WIDTH);
   const [libraryResizing, setLibraryResizing] = useState(false);
   const [historyHeight, setHistoryHeight] = useState(DEFAULT_HISTORY_HEIGHT);
@@ -369,7 +379,12 @@ export default function ChatWorkspace() {
   useEffect(() => {
     const fitEvidencePanel = () => {
       setContextMaxWidth(evidenceWidthLimit(window.innerWidth, sidebarCollapsed, libraryWidth));
-      setContextWidth((width) => clampEvidenceWidth(width, window.innerWidth, sidebarCollapsed, libraryWidth));
+      setContextWidth((width) => clampEvidenceWidth(
+        evidenceResizedByUser.current
+          ? width
+          : ratioWidth(window.innerWidth, EVIDENCE_WIDTH_RATIO, MIN_EVIDENCE_WIDTH, MAX_EVIDENCE_WIDTH),
+        window.innerWidth, sidebarCollapsed, libraryWidth,
+      ));
     };
     fitEvidencePanel();
     window.addEventListener('resize', fitEvidencePanel);
@@ -378,7 +393,12 @@ export default function ChatWorkspace() {
   useEffect(() => {
     const fitLibraryPanel = () => {
       setLibraryMaxWidth(libraryWidthLimit(window.innerWidth, contextCollapsed, contextWidth));
-      setLibraryWidth((width) => clampLibraryWidth(width, window.innerWidth, contextCollapsed, contextWidth));
+      setLibraryWidth((width) => clampLibraryWidth(
+        libraryResizedByUser.current
+          ? width
+          : ratioWidth(window.innerWidth, LIBRARY_WIDTH_RATIO, MIN_LIBRARY_WIDTH, MAX_LIBRARY_WIDTH),
+        window.innerWidth, contextCollapsed, contextWidth,
+      ));
     };
     fitLibraryPanel();
     window.addEventListener('resize', fitLibraryPanel);
@@ -727,6 +747,7 @@ export default function ChatWorkspace() {
   const isAsking = conversations.some((message) => message.pending);
 
   function resizeEvidenceTo(width: number) {
+    evidenceResizedByUser.current = true;
     setContextWidth(clampEvidenceWidth(width, window.innerWidth, sidebarCollapsed, libraryWidth));
   }
 
@@ -762,6 +783,7 @@ export default function ChatWorkspace() {
   }
 
   function resizeLibraryTo(width: number) {
+    libraryResizedByUser.current = true;
     setLibraryWidth(clampLibraryWidth(width, window.innerWidth, contextCollapsed, contextWidth));
   }
 
