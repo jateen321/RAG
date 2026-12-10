@@ -1664,17 +1664,27 @@ print "Reloading…" to the closed terminal. Not reproduced.
 🟢 **Repo-verified:** `dev.py` binds `::1`, so `curl http://127.0.0.1:8000/health` fails (HTTP 000)
 while `http://[::1]:8000/health` returns 200. Probe the IPv6 loopback before declaring it down.
 
-## 62. Saving `.env` mid-upload restarts the backend and kills the import (2026-12-10)
+## 62. Saving `.env` restarts the backend, which would kill an in-flight import (2026-12-10)
 
-🟢 **Observed locally:** `making-india-awesome-chetan-bhagat.pdf` (124 pages: 122 direct, 2 OCR →
-471 passages, 24 embedding batches of 20) reached ~76% embedding after ~18 min, then the dev log
-showed `↻ .env changed` → `■ Stopping FastAPI backend...` at least 5 times; `.env` mtime 20:48:09.
-`dev.py` restarts the backend on any `.env` change, which ends the in-flight `/upload`. The book is
-absent from the library afterwards. Embedding pace was ~1 min/batch with no 429/quota lines in the
-retained log (cause of the slowness not established).
+🟢 **Observed locally:** the dev log showed `↻ .env changed` → `■ Stopping FastAPI backend...` at
+least 5 times (`.env` mtime 20:48:09); the saves were the owner adding a Google Cloud Vision key.
+`dev.py` restarts the backend on any `.env` change, which ends any in-flight `/upload`.
 
-🟢 **Repo-verified (recovery):** re-uploading is cheap. The OCR cache
-(`evaluation/ocr_cache/bad79b3ad9d9.json`) skips OCR, and `index_chunks` resumes any chunk whose id
-and `content_hash` are already stored, so only the unstored ~24% is embedded again.
+🟢 **Observed locally (corrected same day):** `making-india-awesome-chetan-bhagat.pdf` (124 pages:
+122 direct, 2 OCR → 471 passages, 24 batches of 20) had already finished: `/health` lists it with
+471 chunks. An earlier note here said it was missing; that check ran while the backend was mid-
+restart and the page showed "Connecting…". Lesson: check `/health`, not the UI, after a restart.
+Embedding pace was ~1 min/batch with no 429/quota lines in the retained log (cause not established).
 
-⚪ **Unknown:** what saved `.env` repeatedly. Avoid editing `.env` while an import runs.
+🟢 **Repo-verified (recovery):** an interrupted import is cheap to rerun: the OCR cache skips OCR,
+and `index_chunks` resumes chunks whose id and `content_hash` are already stored.
+
+## 63. Indexed documents whose PDF left `data/` return 404 (2026-12-10)
+
+🟢 **Observed locally:** `/documents/the_difficulty_of_being_good_gurucharan.pdf` → 404 "Document
+not found." `/health` lists it (560 chunks), but the file exists only in `~/Downloads`.
+`resolve_data_document` serves only from `data/` (and `INDEX_FOLDER_ROOTS` is `data/`), so the file
+was in `data/` at indexing time and later left it. 5 of 27 file-backed library entries are in this
+state (Gurucharan, `CIL.pdf` ×2, a résumé ×2), all present in `~/Downloads`. `data/` is
+git-ignored, so `git stash -u` cannot have removed them. Fix: copy the file back into `data/`.
+The index does not notice a missing source, so the UI still offers the broken link.
