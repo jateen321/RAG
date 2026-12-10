@@ -129,16 +129,10 @@ CHROMA_DB_PATH = os.path.join(os.path.dirname(__file__), "chroma_db")
 COLLECTION_NAME = "hindi_textbook"
 
 # ── OCR Configuration ────────────────────────────────────────────────
-OCR_BACKEND = os.getenv("OCR_BACKEND", "google_vision").strip().lower()
-# Vision is the default; Tesseract is an optional, fully local fallback.
-# Measured 2026-08-25 over 90 pages (see OCR_NOTES.md):
-#   "google_vision" — hosted dense-document OCR. Best accuracy/cost balance and
-#                     the only one that never failed a page. ~$1.50/1000 pages.
-#   "tesseract"     — fully local, $0, no network. Lower Devanagari accuracy and
-#                     it CRASHED on 3 of 90 pages, returning nothing at all.
-#   "gemini"        — multimodal LLM. Accuracy comparable to Vision, but it
-#                     SILENTLY OMITS regions it cannot read. Not a safe default.
-OCR_BACKENDS = ("google_vision", "tesseract", "gemini")
+OCR_BACKEND = os.getenv("OCR_BACKEND", "tesseract").strip().lower()
+# Tesseract is local and free. Gemini OCR remains available for pages where the
+# configured Gemini Developer API is worth its token cost.
+OCR_BACKENDS = ("tesseract", "gemini")
 if OCR_BACKEND not in OCR_BACKENDS:
     raise ValueError(
         f"OCR_BACKEND must be one of {OCR_BACKENDS} (got {OCR_BACKEND!r})."
@@ -153,7 +147,6 @@ if OCR_BACKEND not in OCR_BACKENDS:
 # Worker counts are PER BACKEND: Gemini requests are quota-limited, while
 # Tesseract shells out locally and benefits from a few CPU-bound workers.
 _DEFAULT_OCR_WORKERS = {
-    "google_vision": 8,  # generous quota; 8 workers ≈ 185 req/min
     "gemini": 1,
     "tesseract": min(4, os.cpu_count() or 1),
 }
@@ -162,16 +155,6 @@ OCR_MAX_WORKERS = int(os.getenv("OCR_MAX_WORKERS", "0")) or _DEFAULT_OCR_WORKERS
 
 OCR_MAX_ATTEMPTS = 4        # total tries per page
 OCR_BACKOFF_BASE_S = 2      # first retry waits this; each retry doubles (2→4→8)
-
-# Google Cloud Vision auth. An API key works on any host (this branch targets
-# AWS, where there is no gcloud login). Without one, the client falls back to
-# Application Default Credentials, as on main.
-GOOGLE_VISION_API_KEY = os.getenv("GOOGLE_VISION_API_KEY", "").strip() or None
-GOOGLE_VISION_LANGUAGE_HINTS = [
-    language.strip()
-    for language in os.getenv("GOOGLE_VISION_LANGUAGE_HINTS", "hi,sa,en").split(",")
-    if language.strip()
-]
 
 TESSERACT_LANG = "eng+hin+san"      # Tesseract format: English + Hindi + Sanskrit
 PDF_DPI = 300                       # Resolution for PDF to image conversion

@@ -7,9 +7,8 @@ text_quality.choose_method() decide how to extract it:
     "direct"  → the text layer is clean → use it as-is (fast, no OCR)
     "ocr"     → no/garbled text layer → rasterize and run the selected OCR backend
 
-Google Cloud Vision is the default backend (API key, or Application Default
-Credentials). Tesseract is an optional fully local backend, and Gemini OCR is
-optional and uses the configured Gemini Developer API.
+Tesseract is the default local backend. Gemini OCR is optional and uses the
+configured Gemini Developer API.
 """
 
 import io
@@ -28,8 +27,6 @@ from rich.console import Console
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from config import (
-    GOOGLE_VISION_API_KEY,
-    GOOGLE_VISION_LANGUAGE_HINTS,
     OCR_BACKEND,
     OCR_MAX_ATTEMPTS,
     OCR_BACKOFF_BASE_S,
@@ -92,75 +89,6 @@ def _with_retry(fn, what: str):
             )
             time.sleep(wait)
     raise RuntimeError(f"{what} failed after {OCR_MAX_ATTEMPTS} attempts") from last
-
-
-_vision_client = None
-
-
-def _get_vision_client():
-    """Build the Vision client once and reuse it.
-
-    Constructing ImageAnnotatorClient() per page would pay credential lookup
-    and TLS setup on every page.
-
-    With GOOGLE_VISION_API_KEY set, authenticate with that key only: the client
-    rejects an API key combined with other credentials. Otherwise fall back to
-    Application Default Credentials (`gcloud auth application-default login`).
-    """
-    global _vision_client
-    if _vision_client is None:
-        from google.cloud import vision
-        if GOOGLE_VISION_API_KEY:
-            _vision_client = vision.ImageAnnotatorClient(
-                client_options={"api_key": GOOGLE_VISION_API_KEY}
-            )
-        else:
-            _vision_client = vision.ImageAnnotatorClient()
-    return _vision_client
-
-
-def _ocr_with_google_vision(png: bytes) -> str:
-    """Run Cloud Vision dense-document OCR on one page image."""
-    try:
-        from google.cloud import vision
-    except ImportError as exc:
-        raise RuntimeError(
-            "Google Cloud Vision OCR requires google-cloud-vision. "
-            "Install it with: .venv/bin/python -m pip install -r requirements.txt"
-        ) from exc
-
-    def _call():
-        client = _get_vision_client()
-        response = client.document_text_detection(
-            image=vision.Image(content=png),
-            image_context=vision.ImageContext(
-                language_hints=GOOGLE_VISION_LANGUAGE_HINTS
-            ),
-        )
-        # The in-band check MUST live inside the retried callable. Vision reports
-        # transient failures ("The service is currently unavailable") on the
-        # RESPONSE rather than by raising, so checking it outside the retry means
-        # the retry sees success and the error escapes un-retried.
-        if response.error.message:
-            raise RuntimeError(
-                f"Google Cloud Vision OCR failed: {response.error.message}"
-            )
-        return response
-
-    try:
-        response = _with_retry(_call, "Google Cloud Vision OCR")
-    except Exception as exc:
-        auth = (
-            "that GOOGLE_VISION_API_KEY is valid and allowed to call the Vision API"
-            if GOOGLE_VISION_API_KEY
-            else "Application Default Credentials (or set GOOGLE_VISION_API_KEY)"
-        )
-        raise RuntimeError(
-            f"Google Cloud Vision OCR request failed. Confirm {auth}, Vision API "
-            "enablement, billing, and quota."
-        ) from exc
-
-    return response.full_text_annotation.text.strip()
 
 
 _gemini_client = None
@@ -232,7 +160,6 @@ def _ocr_with_gemini(png: bytes) -> str:
 
 _OCR_BACKENDS = {
     "tesseract": _ocr_with_tesseract,
-    "google_vision": _ocr_with_google_vision,
     "gemini": _ocr_with_gemini,
 }
 
