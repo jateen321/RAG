@@ -53,6 +53,19 @@ YOUTUBE_CHUNK_OVERLAP_SECONDS = float(
     os.getenv("YOUTUBE_CHUNK_OVERLAP_SECONDS", "12")
 )
 
+# ── YouTube transcript fallbacks ─────────────────────────────────────
+# Cloud IPs are often blocked by YouTube. When the free youtube-transcript-api
+# library is blocked, these quota-limited services are tried in order. An empty
+# key skips that service. See .env.example for each service's quota.
+YOUTUBE_TRANSCRIPT_AI_API_KEY = os.getenv("YOUTUBE_TRANSCRIPT_AI_API_KEY", "").strip()
+SERPAPI_YOUTUBE_KEY = os.getenv("SERPAPI_YOUTUBE_KEY", "").strip()
+TRANSCRIPT_API_TIMEOUT_S = float(os.getenv("TRANSCRIPT_API_TIMEOUT_S", "60"))
+# Every indexed video's transcript is also saved here as readable .txt. Kept
+# outside data/ (the folder-index root) so it is never re-indexed as a document.
+YOUTUBE_TRANSCRIPTS_DIR = os.getenv(
+    "YOUTUBE_TRANSCRIPTS_DIR", os.path.join(os.path.dirname(__file__), "transcripts")
+)
+
 # ── Embedding request pacing ──────────────────────────────────────────
 # Batch embedding reduces request overhead. Adaptive pacing responds to quota
 # errors; batching does not eliminate token-based usage limits.

@@ -16,3 +16,6 @@ FINDINGS.md
 data/
 evaluation/ocr_cache/
 VIDEO_NOTES.md
+
+# Readable YouTube transcripts saved at index time (see YOUTUBE_TRANSCRIPTS_DIR)
+transcripts/
