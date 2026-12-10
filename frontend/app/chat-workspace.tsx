@@ -168,6 +168,14 @@ type PendingUpload = {
   skippedOversize: number;
 };
 
+// Lives outside the dialog so progress keeps showing in the header after the dialog is closed.
+type UploadJob = {
+  total: number;
+  done: number;
+  current: string;
+  waiting: boolean;
+};
+
 type PromptImage = {
   file: File;
   previewUrl: string;
@@ -293,8 +301,7 @@ export default function ChatWorkspace() {
   const [historyResizing, setHistoryResizing] = useState(false);
   const [mobileLibraryOpen, setMobileLibraryOpen] = useState(false);
   const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(null);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploadWaiting, setUploadWaiting] = useState(false);
+  const [uploadJob, setUploadJob] = useState<UploadJob | null>(null);
   const [youtubeOpen, setYoutubeOpen] = useState(false);
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [busyAction, setBusyAction] = useState<'upload' | 'youtube' | null>(null);
@@ -667,22 +674,24 @@ export default function ChatWorkspace() {
 
   function closeUploadDialog() {
     setPendingUpload(null);
-    setUploadProgress(0);
     if (fileInput.current) fileInput.current.value = '';
     if (folderInput.current) folderInput.current.value = '';
   }
 
   async function uploadDocument() {
-    if (!pendingUpload) return;
+    // Snapshot the selection: the user may close the dialog (clearing pendingUpload) while this keeps running.
+    const job = pendingUpload;
+    if (!job) return;
     setBusyAction('upload');
-    setUploadProgress(0);
+    setUploadJob({ total: job.files.length, done: 0, current: job.files[0]?.name ?? '', waiting: false });
     const indexed: string[] = [];
     const failures: string[] = [];
 
-    for (const [index, file] of pendingUpload.files.entries()) {
+    for (const [index, file] of job.files.entries()) {
+      setUploadJob((current) => current && { ...current, done: index, current: file.name });
       const body = new FormData();
       body.append('file', file);
-      if (pendingUpload.folderName && file.webkitRelativePath) body.append('relative_path', file.webkitRelativePath);
+      if (job.folderName && file.webkitRelativePath) body.append('relative_path', file.webkitRelativePath);
       const startedAt = Date.now();
       for (let attempt = 0; ; attempt += 1) {
         try {
@@ -696,28 +705,29 @@ export default function ChatWorkspace() {
           // Busy Retry-After is the other holder's lease expiry, not when its import ends, so poll instead.
           const delay = BUSY_RETRY_DELAYS_MS[attempt] ?? BUSY_RETRY_INTERVAL_MS;
           if (error instanceof RequestError && error.status === 429 && error.reason === 'busy' && Date.now() - startedAt + delay <= BUSY_WAIT_BUDGET_MS) {
-            setUploadWaiting(true);
+            setUploadJob((current) => current && { ...current, waiting: true });
             await new Promise((resolve) => setTimeout(resolve, delay));
             continue;
           }
           failures.push(`${file.name}: ${error instanceof Error ? error.message : 'could not be indexed'}`);
           break;
         } finally {
-          setUploadWaiting(false);
+          setUploadJob((current) => current && { ...current, waiting: false });
         }
       }
-      setUploadProgress(index + 1);
+      setUploadJob((current) => current && { ...current, done: index + 1 });
     }
 
     if (indexed.length) await refreshHealth();
     if (failures.length) {
-      setNotice({ tone: 'error', text: `Indexed ${indexed.length} of ${pendingUpload.files.length}. ${failures.length} failed. ${failures[0]}` });
-    } else if (pendingUpload.folderName) {
-      setNotice({ tone: 'success', text: `${indexed.length} documents from ${pendingUpload.folderName} were indexed.` });
+      setNotice({ tone: 'error', text: `Indexed ${indexed.length} of ${job.files.length}. ${failures.length} failed. ${failures[0]}` });
+    } else if (job.folderName) {
+      setNotice({ tone: 'success', text: `${indexed.length} documents from ${job.folderName} were indexed.` });
     } else {
       setNotice({ tone: 'success', text: `${indexed[0]} indexed successfully.` });
     }
     closeUploadDialog();
+    setUploadJob(null);
     setBusyAction(null);
   }
 
@@ -1013,13 +1023,23 @@ export default function ChatWorkspace() {
               <span /><span /><span />
             </button>
             <div><span className="eyebrow">STUDY WORKSPACE</span><div className="title-line"><h1>Ask your books</h1><AuthSession /></div></div>
+            {uploadJob && (
+              <div className="index-progress" role="status" aria-live="polite" title={`Indexing ${uploadJob.current}`}>
+                <span className="index-progress-spinner" aria-hidden="true" />
+                <span className="index-progress-text">
+                  <strong>{uploadJob.waiting ? 'Waiting for another import…' : `Indexing ${Math.min(uploadJob.done + 1, uploadJob.total)}/${uploadJob.total}`}</strong>
+                  <small>{uploadJob.current}</small>
+                </span>
+                <span className="index-progress-bar" aria-hidden="true"><span style={{ width: `${(uploadJob.done / uploadJob.total) * 100}%` }} /></span>
+              </div>
+            )}
           </div>
           {isAuthenticated && (
             <div className="header-actions" role="group" aria-label="Manage your library">
-              <button type="button" onClick={() => fileInput.current?.click()} aria-label="Upload PDF / TXT / MD" title="Upload PDF / TXT / MD">
+              <button type="button" onClick={() => fileInput.current?.click()} disabled={busyAction === 'upload'} aria-label="Upload PDF / TXT / MD" title="Upload PDF / TXT / MD">
                 <span aria-hidden="true">↑</span><span className="header-action-label">Upload PDF / TXT / MD</span>
               </button>
-              <button type="button" onClick={() => folderInput.current?.click()} aria-label="Upload a folder" title="Upload a folder">
+              <button type="button" onClick={() => folderInput.current?.click()} disabled={busyAction === 'upload'} aria-label="Upload a folder" title="Upload a folder">
                 <span aria-hidden="true">▤</span><span className="header-action-label">Upload a folder</span>
               </button>
               <button type="button" onClick={() => setYoutubeOpen(true)} aria-label="Add YouTube video or playlist" title="Add YouTube video or playlist">
@@ -1282,7 +1302,7 @@ export default function ChatWorkspace() {
             {pendingUpload.folderName && (pendingUpload.skippedUnsupported > 0 || pendingUpload.skippedOversize > 0) && (
               <p className="selection-note">Skipped: {pendingUpload.skippedUnsupported} unsupported, {pendingUpload.skippedOversize} over 500 MB.</p>
             )}
-            <div className="modal-actions"><button type="button" className="secondary" onClick={closeUploadDialog} disabled={busyAction === 'upload'}>Cancel</button><button type="button" className="primary" onClick={() => void uploadDocument()} disabled={busyAction === 'upload'}>{busyAction === 'upload' ? (uploadWaiting ? `Waiting for another import… (${uploadProgress}/${pendingUpload.files.length})` : `Indexing ${uploadProgress}/${pendingUpload.files.length}…`) : 'Upload & index'}</button></div>
+            <div className="modal-actions"><button type="button" className="secondary" onClick={closeUploadDialog}>{uploadJob ? 'Hide' : 'Cancel'}</button><button type="button" className="primary" onClick={() => void uploadDocument()} disabled={busyAction === 'upload'}>{uploadJob ? (uploadJob.waiting ? `Waiting for another import… (${uploadJob.done}/${uploadJob.total})` : `Indexing ${uploadJob.done}/${uploadJob.total}…`) : 'Upload & index'}</button></div>
           </section>
         </div>
       )}

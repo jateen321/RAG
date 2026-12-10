@@ -89,6 +89,16 @@ button { color: inherit; }
 .header-actions button:hover { border-color: #aeb8ac; background: #eef1e8; }
 .header-actions button:focus-visible { outline: 3px solid rgba(31,91,78,.18); outline-offset: 2px; }
 .header-actions button > span[aria-hidden] { color: var(--orange); font-size: 15px; }
+.header-actions button:disabled { opacity: .5; cursor: not-allowed; }
+.index-progress { position: relative; display: flex; flex: 0 1 auto; margin-left: auto; align-items: center; gap: 8px; min-width: 0; max-width: 220px; min-height: 34px; padding: 5px 10px 7px; overflow: hidden; border: 1px solid #c9d6c6; border-radius: 8px; background: var(--sage); }
+.index-progress-spinner { flex: 0 0 auto; width: 12px; height: 12px; border: 2px solid rgba(31,91,78,.2); border-top-color: var(--green); border-radius: 50%; animation: index-spin .8s linear infinite; }
+.index-progress-text { display: grid; min-width: 0; line-height: 1.2; }
+.index-progress-text strong { color: var(--green); font-size: 10.5px; white-space: nowrap; }
+.index-progress-text small { overflow: hidden; color: var(--muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.index-progress-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(31,91,78,.12); }
+.index-progress-bar span { display: block; height: 100%; background: var(--orange); transition: width .3s ease; }
+@keyframes index-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .index-progress-spinner { animation: none; } }
 .index-status { display: grid; flex: 0 0 auto; grid-template-columns: 10px 1fr; gap: 9px; align-items: start; margin-top: 12px; padding: 13px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.48); }
 .status-dot { width: 8px; height: 8px; margin-top: 3px; border-radius: 50%; background: #439466; box-shadow: 0 0 0 3px rgba(67,148,102,.12); }
 .index-status strong, .index-status small { display: block; }
@@ -100,7 +110,8 @@ button { color: inherit; }
 .conversation-panel .conversation-header { max-height: 15vh; max-height: 15dvh; overflow: hidden; row-gap: 6px; padding-top: 10px; padding-bottom: 10px; }
 .conversation-panel .header-actions button { min-height: 34px; padding: 6px 10px; }
 .conversation-header .eyebrow { display: none; }
-.conversation-title { display: flex; align-items: center; gap: 14px; }
+/* Grows to fill its row so the indexing pill can sit at the right end of the title line. */
+.conversation-title { display: flex; flex: 1 1 auto; align-items: center; gap: 14px; min-width: 0; }
 .title-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .conversation-header .auth-session { flex: 0 0 auto; margin-left: 0; padding: 3px 9px; border-radius: 999px; box-shadow: none; background: var(--sage); font-size: 10px; font-weight: 650; white-space: nowrap; }
 .eyebrow { margin: 0 0 5px; color: #8b8d84; font-size: 9px; font-weight: 800; letter-spacing: .16em; }
@@ -115,6 +126,7 @@ button { color: inherit; }
   .conversation-header .sidebar-toggle { width: 34px; height: 34px; padding: 0 9px; }
   .header-actions { flex: 1 1 100%; flex-wrap: nowrap; margin-left: 0; }
   .header-actions button { flex: 1 1 auto; min-width: 0; min-height: 34px; padding: 4px 6px; font-size: 10.5px; white-space: normal; text-align: center; line-height: 1.2; }
+  .index-progress { max-width: 160px; padding: 4px 8px 6px; }
 }
 .welcome-state { width: min(620px, calc(100% - 60px)); margin: auto; padding: 42px 0 148px; text-align: center; }
 .welcome-seal { display: grid; place-items: center; width: 56px; height: 56px; margin: 0 auto 22px; border: 1px solid #aeb8ac; border-radius: 48% 52% 44% 56%; font-family: Georgia, serif; font-size: 25px; color: var(--green); background: var(--sage); transform: rotate(3deg); }
