@@ -9,7 +9,8 @@ chromadb>=1.5           # persistent vector database
 
 # ── PDF rendering + OCR ──────────────────────────────────────────────
 pymupdf>=1.26           # PDF -> image rendering (import: pymupdf)
-pytesseract>=0.3.13     # Tesseract OCR wrapper — needs the `tesseract` binary
+httpx>=0.27             # OCR.space API calls (default OCR backend)
+pytesseract>=0.3.13     # optional local OCR — needs the `tesseract` binary
                         # installed separately (e.g. `brew install tesseract tesseract-lang`)
 pillow>=11.0            # image handling for OCR (import: PIL)
 

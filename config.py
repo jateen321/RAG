@@ -129,10 +129,11 @@ CHROMA_DB_PATH = os.path.join(os.path.dirname(__file__), "chroma_db")
 COLLECTION_NAME = "hindi_textbook"
 
 # ── OCR Configuration ────────────────────────────────────────────────
-OCR_BACKEND = os.getenv("OCR_BACKEND", "tesseract").strip().lower()
-# Tesseract is local and free. Gemini OCR remains available for pages where the
+OCR_BACKEND = os.getenv("OCR_BACKEND", "ocr_space").strip().lower()
+# "ocr_space" (default) is the hosted OCR.space API. Tesseract is an optional,
+# fully local fallback. Gemini OCR remains available for pages where the
 # configured Gemini Developer API is worth its token cost.
-OCR_BACKENDS = ("tesseract", "gemini")
+OCR_BACKENDS = ("ocr_space", "tesseract", "gemini")
 if OCR_BACKEND not in OCR_BACKENDS:
     raise ValueError(
         f"OCR_BACKEND must be one of {OCR_BACKENDS} (got {OCR_BACKEND!r})."
@@ -147,6 +148,8 @@ if OCR_BACKEND not in OCR_BACKENDS:
 # Worker counts are PER BACKEND: Gemini requests are quota-limited, while
 # Tesseract shells out locally and benefits from a few CPU-bound workers.
 _DEFAULT_OCR_WORKERS = {
+    # OCR.space documents no concurrency limit; stay modest on the free plan.
+    "ocr_space": 2,
     "gemini": 1,
     "tesseract": min(4, os.cpu_count() or 1),
 }
@@ -155,6 +158,19 @@ OCR_MAX_WORKERS = int(os.getenv("OCR_MAX_WORKERS", "0")) or _DEFAULT_OCR_WORKERS
 
 OCR_MAX_ATTEMPTS = 4        # total tries per page
 OCR_BACKOFF_BASE_S = 2      # first retry waits this; each retry doubles (2→4→8)
+
+# ── OCR.space (https://ocr.space/ocrapi) ──────────────────────────────
+# Free plan: 1 MB per image, 25,000 requests/month, 500/day per IP. PRO plans
+# get their own endpoint URL by email and a 5 MB limit; override both here.
+OCR_SPACE_API_KEY = os.getenv("OCR_SPACE_API_KEY", "").strip() or None
+OCR_SPACE_URL = os.getenv("OCR_SPACE_URL", "https://api.ocr.space/parse/image").strip()
+OCR_SPACE_MAX_BYTES = int(os.getenv("OCR_SPACE_MAX_BYTES", str(1024 * 1024)))
+# Engine 2 is the default: on a Hindi page (2026-12-10) it was 3x faster than
+# Engine 3, returned plain text (Engine 3 adds Markdown), and Engine 3's free
+# quota is only 1,000 pages/month.
+OCR_SPACE_ENGINE = os.getenv("OCR_SPACE_ENGINE", "2").strip()
+if OCR_SPACE_ENGINE not in {"1", "2", "3"}:
+    raise ValueError(f"OCR_SPACE_ENGINE must be 1, 2 or 3 (got {OCR_SPACE_ENGINE!r}).")
 
 TESSERACT_LANG = "eng+hin+san"      # Tesseract format: English + Hindi + Sanskrit
 PDF_DPI = 300                       # Resolution for PDF to image conversion

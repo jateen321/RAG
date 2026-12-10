@@ -7,10 +7,12 @@ text_quality.choose_method() decide how to extract it:
     "direct"  → the text layer is clean → use it as-is (fast, no OCR)
     "ocr"     → no/garbled text layer → rasterize and run the selected OCR backend
 
-Tesseract is the default local backend. Gemini OCR is optional and uses the
+OCR.space (hosted API, OCR_SPACE_API_KEY) is the default backend. Tesseract is
+an optional fully local backend, and Gemini OCR is optional and uses the
 configured Gemini Developer API.
 """
 
+import base64
 import io
 import random
 import re
@@ -19,6 +21,7 @@ import difflib
 import statistics
 import unicodedata
 
+import httpx
 import pymupdf  # formerly imported as `fitz` (deprecated alias)
 import pytesseract
 from PIL import Image
@@ -31,6 +34,10 @@ from config import (
     OCR_MAX_ATTEMPTS,
     OCR_BACKOFF_BASE_S,
     OCR_MAX_WORKERS,
+    OCR_SPACE_API_KEY,
+    OCR_SPACE_ENGINE,
+    OCR_SPACE_MAX_BYTES,
+    OCR_SPACE_URL,
     TESSERACT_LANG,
     PDF_DPI,
     LAYER_CHECK_SAMPLE,
@@ -63,17 +70,28 @@ def _ocr_with_tesseract(png: bytes) -> str:
     return text.strip()
 
 
+class _PermanentOCRError(RuntimeError):
+    """A hosted-OCR failure that retrying cannot fix (bad key, quota, bad input).
+
+    Retrying these only burns backoff time: a rejected key was retried four
+    times (~16 s) before this existed.
+    """
+
+
 def _with_retry(fn, what: str):
     """Retry a hosted-OCR call with exponential backoff.
 
-    Gemini OCR can fail transiently with service-unavailable or rate-limit
-    errors. Neither means the page is unreadable — retrying may work.
-    Without this, a single blip aborts an entire multi-hour index.
+    Hosted OCR can fail transiently with service-unavailable, timeout or
+    rate-limit errors. None of those means the page is unreadable — retrying
+    may work. Without this, a single blip aborts an entire multi-hour index.
+    A _PermanentOCRError is raised immediately instead.
     """
     last = None
     for attempt in range(OCR_MAX_ATTEMPTS):
         try:
             return fn()
+        except _PermanentOCRError:
+            raise
         except Exception as exc:                     # noqa: BLE001 - re-raised below
             last = exc
             if attempt == OCR_MAX_ATTEMPTS - 1:
@@ -89,6 +107,87 @@ def _with_retry(fn, what: str):
             )
             time.sleep(wait)
     raise RuntimeError(f"{what} failed after {OCR_MAX_ATTEMPTS} attempts") from last
+
+
+def _fit_for_ocr_space(png: bytes) -> tuple[bytes, str]:
+    """Return (image bytes, MIME type) no larger than OCR_SPACE_MAX_BYTES.
+
+    The grayscale PNG from _prepare_page is usually smallest for clean scans
+    (141 KB vs 402 KB as JPEG on a Hindi page), so send it as-is when it fits.
+    Noisy scans compress badly as PNG, so fall back to JPEG, then shrink the
+    image. Runs in worker threads: PIL encoding is thread-safe, PyMuPDF is not
+    involved here.
+    """
+    if len(png) <= OCR_SPACE_MAX_BYTES:
+        return png, "image/png"
+    img = Image.open(io.BytesIO(png)).convert("L")
+    for scale in (1.0, 0.8, 0.65, 0.5):
+        candidate = img if scale == 1.0 else img.resize(
+            (int(img.width * scale), int(img.height * scale)), Image.LANCZOS,
+        )
+        for quality in (85, 70):
+            buf = io.BytesIO()
+            candidate.save(buf, format="JPEG", quality=quality)
+            if buf.tell() <= OCR_SPACE_MAX_BYTES:
+                return buf.getvalue(), "image/jpeg"
+    raise _PermanentOCRError(
+        f"Page image stays above the OCR.space size limit ({OCR_SPACE_MAX_BYTES} "
+        "bytes) even at half resolution; raise OCR_SPACE_MAX_BYTES on a PRO plan."
+    )
+
+
+def _ocr_with_ocr_space(png: bytes) -> str:
+    """Run OCR.space (https://ocr.space/ocrapi) on one page image.
+
+    The API reports most failures inside a 200 JSON body (IsErroredOnProcessing,
+    OCRExitCode, FileParseExitCode), so both the HTTP status and the body are
+    checked inside the retried callable. Auth, quota and validation failures
+    are permanent; timeouts, server errors and 429s are retried.
+    """
+    if not OCR_SPACE_API_KEY:
+        raise _PermanentOCRError(
+            "OCR_BACKEND is 'ocr_space' but OCR_SPACE_API_KEY is not set."
+        )
+    image, mime = _fit_for_ocr_space(png)
+    form = {
+        "base64Image": f"data:{mime};base64,{base64.b64encode(image).decode()}",
+        "OCREngine": OCR_SPACE_ENGINE,
+        "scale": "true",
+    }
+
+    def _call():
+        response = httpx.post(
+            OCR_SPACE_URL,
+            headers={"apikey": OCR_SPACE_API_KEY},
+            data=form,
+            timeout=120,
+        )
+        if response.status_code in (401, 403):
+            # Bad key, or the free plan's daily request limit: retrying cannot help.
+            raise _PermanentOCRError(
+                f"OCR.space rejected the request (HTTP {response.status_code}): "
+                f"{response.text[:200].strip()}. Check OCR_SPACE_API_KEY and your "
+                "plan's request limits."
+            )
+        response.raise_for_status()  # 429 / 5xx → retried by _with_retry
+        body = response.json()
+        if isinstance(body, str):  # some failures come back as a bare JSON string
+            raise RuntimeError(f"OCR.space error: {body[:200]}")
+        results = body.get("ParsedResults") or []
+        if body.get("IsErroredOnProcessing") or body.get("OCRExitCode") not in (1, 2):
+            message = body.get("ErrorMessage") or body.get("ErrorDetails") or "unknown error"
+            if isinstance(message, list):
+                message = "; ".join(str(m) for m in message)
+            parse_codes = {r.get("FileParseExitCode") for r in results}
+            # -20 = timeout, -10 = engine parse error, -99 = unknown: worth a retry.
+            if parse_codes & {-20, -10, -99} or "timed out" in str(message).lower():
+                raise RuntimeError(f"OCR.space transient failure: {message}")
+            raise _PermanentOCRError(f"OCR.space could not process the page: {message}")
+        return "\n".join((r.get("ParsedText") or "") for r in results)
+
+    text = _with_retry(_call, "OCR.space OCR")
+    # OCR.space uses Windows line endings; keep the rest of the pipeline on "\n".
+    return text.replace("\r\n", "\n").strip()
 
 
 _gemini_client = None
@@ -159,6 +258,7 @@ def _ocr_with_gemini(png: bytes) -> str:
 
 
 _OCR_BACKENDS = {
+    "ocr_space": _ocr_with_ocr_space,
     "tesseract": _ocr_with_tesseract,
     "gemini": _ocr_with_gemini,
 }
@@ -182,7 +282,8 @@ def _prepare_page(page) -> bytes:
         # refactor, so its measured accuracy still applies.
         img.save(buf, format="PNG")
     else:
-        # Gemini uploads are image-size bound; grayscale keeps payloads smaller.
+        # Hosted backends (OCR.space, Gemini) are upload-bound; grayscale keeps
+        # payloads smaller.
         img.convert("L").save(buf, format="PNG", optimize=True)
     return buf.getvalue()
 
