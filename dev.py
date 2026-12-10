@@ -265,6 +265,11 @@ def run(poll_interval: float = 1.0) -> int:
 
     signal.signal(signal.SIGINT, _request_shutdown)
     signal.signal(signal.SIGTERM, _request_shutdown)
+    # Closing the terminal sends SIGHUP. Unhandled, it ends Python at once and
+    # skips the `finally` below; the children run in their own sessions (so the
+    # hang-up never reaches them) and would be orphaned on ports 3000/8000.
+    if hasattr(signal, "SIGHUP"):  # absent on Windows
+        signal.signal(signal.SIGHUP, _request_shutdown)
 
     try:
         backend.start()

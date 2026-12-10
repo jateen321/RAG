@@ -124,5 +124,60 @@ class CommandTests(unittest.TestCase):
         )
 
 
+class _FakeService:
+    """Stands in for ManagedService: never exits, records start/stop."""
+
+    instances: list["_FakeService"] = []
+
+    def __init__(self, name, *args, **kwargs):
+        self.name = name
+        self.started = self.stopped = False
+        _FakeService.instances.append(self)
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+    def exit_code(self):
+        return None
+
+
+@unittest.skipUnless(hasattr(dev.signal, "SIGHUP"), "SIGHUP is POSIX-only")
+class ShutdownTests(unittest.TestCase):
+    def setUp(self):
+        _FakeService.instances = []
+        dev._shutdown_requested = False
+
+    def tearDown(self):
+        dev._shutdown_requested = False
+
+    def test_terminal_hangup_stops_both_services(self):
+        # Closing a terminal sends SIGHUP. It must take the same clean path as
+        # Ctrl+C, or the children are orphaned and keep holding their ports.
+        handlers = {}
+
+        def fake_signal(signum, handler):
+            handlers[signum] = handler
+
+        def deliver_hangup(_seconds):
+            handlers[dev.signal.SIGHUP](dev.signal.SIGHUP, None)
+
+        with (
+            patch.object(dev, "_check_prerequisites", return_value=[]),
+            patch.object(dev, "_occupied_port_errors", return_value=[]),
+            patch.object(dev, "ManagedService", _FakeService),
+            patch.object(dev.signal, "signal", side_effect=fake_signal),
+            patch.object(dev.time, "sleep", side_effect=deliver_hangup),
+        ):
+            exit_code = dev.run(poll_interval=0.01)
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn(dev.signal.SIGHUP, handlers)
+        self.assertEqual([s.name for s in _FakeService.instances], ["FastAPI backend", "React frontend"])
+        self.assertTrue(all(s.started and s.stopped for s in _FakeService.instances))
+
+
 if __name__ == "__main__":
     unittest.main()
