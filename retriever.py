@@ -1,19 +1,22 @@
 """
 Retriever — Searches ChromaDB for relevant chunks given a query.
 
-Embeds the user's question using Amazon Nova and finds the most similar chunks.
+Embeds the user's question using Gemini and finds the most similar chunks.
 """
 
 import chromadb
 from rich.console import Console
 
-from config import TOP_K, CHROMA_DB_PATH, COLLECTION_NAME
+from config import (
+    EMBEDDING_MODEL, TOP_K,
+    CHROMA_DB_PATH, COLLECTION_NAME,
+)
 from embedding_client import get_embedding_client
 from chroma_lock import chroma_db_lock
 
 console = Console()
 
-# Reuse the Nova client for text-retrieval query embeddings.
+# Reuse the Gemini Developer API client for query embeddings.
 _client = get_embedding_client()
 
 
@@ -100,7 +103,8 @@ def retrieve_many(
     if top_k is None:
         top_k = TOP_K
 
-    query_embeddings = _client.embed_queries(queries)
+    result = _client.models.embed_content(model=EMBEDDING_MODEL, contents=queries)
+    query_embeddings = [embedding.values for embedding in result.embeddings]
 
     with chroma_db_lock():
         client = chromadb.PersistentClient(path=CHROMA_DB_PATH)

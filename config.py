@@ -18,20 +18,7 @@ if not GEMINI_API_KEY or GEMINI_API_KEY == "your_api_key_here":
     sys.exit(1)
 
 # ── Model Configuration ──────────────────────────────────────────────
-EMBEDDING_MODEL = "amazon.nova-2-multimodal-embeddings-v1:0"
-EMBEDDING_DIMENSION = 1024
-BEDROCK_REGION = os.getenv("BEDROCK_REGION", "us-east-1").strip()
-BEDROCK_BATCH_BUCKET = os.getenv("BEDROCK_BATCH_BUCKET", "").strip()
-BEDROCK_BATCH_ROLE_ARN = os.getenv("BEDROCK_BATCH_ROLE_ARN", "").strip()
-BEDROCK_BATCH_PREFIX = os.getenv(
-    "BEDROCK_BATCH_PREFIX", "gyaan-sarthi/embedding-jobs"
-).strip("/")
-BEDROCK_BATCH_POLL_SECONDS = max(
-    5, int(os.getenv("BEDROCK_BATCH_POLL_SECONDS", "15"))
-)
-BEDROCK_BATCH_TIMEOUT_SECONDS = max(
-    60, int(os.getenv("BEDROCK_BATCH_TIMEOUT_SECONDS", "21600"))
-)
+EMBEDDING_MODEL = "gemini-embedding-001"  # bare name (no "models/")
 LLM_MODEL = "gemini-3.5-flash-lite"        # answer generation and query planning
 RERANK_MODEL = os.getenv("RERANK_MODEL", "gemini-3.5-flash-lite").strip()
 IMAGE_MODEL = os.getenv("IMAGE_MODEL", "gemini-3.1-flash-image").strip()
@@ -66,8 +53,24 @@ YOUTUBE_CHUNK_OVERLAP_SECONDS = float(
     os.getenv("YOUTUBE_CHUNK_OVERLAP_SECONDS", "12")
 )
 
-# Chroma writes are split into small slices after Nova returns the vectors.
-EMBED_BATCH_SIZE = 20
+# ── Embedding request pacing ──────────────────────────────────────────
+# Batch embedding reduces request overhead. Adaptive pacing responds to quota
+# errors; batching does not eliminate token-based usage limits.
+EMBED_BATCH_SIZE = 20       # Chunks per embed_content call (API max is 250)
+EMBED_BATCH_DELAY_S = 1.0   # Pause between successive batches (proactive pacing)
+EMBED_MAX_ATTEMPTS = 5      # Total tries per batch before giving up
+EMBED_BACKOFF_BASE_S = 10   # First retry waits this; each retry doubles it
+                            # (10 → 20 → 40 → 80s). A single fixed 30s wait was
+                            # not enough to clear a per-minute window that had
+                            # already been saturated.
+
+# Adaptive inter-batch pacing. EMBED_BATCH_DELAY_S is the FLOOR; being throttled
+# raises the working delay and sustained success decays it back toward the floor.
+# A fixed delay cannot adapt: it is either too slow when quota is free, or too
+# fast once the window is saturated -- and the old code reset to the floor after
+# every batch, so a throttle taught it nothing.
+EMBED_PACE_MAX_S = 30.0     # Ceiling for the adaptive delay
+EMBED_PACE_DECAY_AFTER = 5  # Clean batches needed before easing the delay back
 
 # ── Retrieval Configuration ───────────────────────────────────────────
 TOP_K = 10                # Fixed cutoff used by explicit top_k/evaluation calls
@@ -110,9 +113,7 @@ NEAR_DUPLICATE_OVERLAP = min(
 
 # ── ChromaDB Configuration ────────────────────────────────────────────
 CHROMA_DB_PATH = os.path.join(os.path.dirname(__file__), "chroma_db")
-COLLECTION_NAME = os.getenv(
-    "CHROMA_COLLECTION_NAME", "hindi_textbook_nova_1024"
-).strip()
+COLLECTION_NAME = "hindi_textbook"
 
 # ── OCR Configuration ────────────────────────────────────────────────
 OCR_BACKEND = os.getenv("OCR_BACKEND", "tesseract").strip().lower()

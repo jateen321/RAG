@@ -1619,13 +1619,6 @@ fails before reaching the application.
 duplicate site address is the startup error; the app-domain block already proxies `/api/*` to the
 backend.
 
-## 58. Nova embeddings use a separate 1024-dimensional collection (2026-10-24)
-
-🟢 **Code-verified:** document chunks use Nova `GENERIC_INDEX` embeddings and search queries use
-`TEXT_RETRIEVAL`, both at 1024 dimensions. The default collection is
-`hindi_textbook_nova_1024`, separate from the existing Gemini-vector collection; the corpus must
-be re-indexed before retrieval can use Nova vectors.
-
 ## 59. YouTube transcript errors hide HTTP status in library exceptions (2026-10-24)
 
 🟢 **Dependency-verified:** the installed `youtube-transcript-api` maps HTTP 429 to `IpBlocked` and

@@ -9,15 +9,13 @@ YouTube transcripts. It retrieves evidence before answering, links citations
 back to their exact page or timestamp, and can turn the same retrieved evidence
 into a generated study visual.
 
-Uses **Google Gemini** for query planning, reranking, and answers, with
-**Amazon Nova Multimodal Embeddings** for document and query vectors.
+Uses **Google Gemini** for query planning, embeddings, reranking, and answers.
 PDF pages with clean text layers are read directly; scanned or garbled pages use
 local **Tesseract OCR** by default, with optional **Gemini multimodal OCR**. No
 LangChain — the pipeline is hand-rolled.
 
-ChromaDB and default OCR run locally. Gemini generation calls use the Gemini
-Developer API key; Nova embedding calls use the AWS credentials available to
-boto3 and are subject to AWS permissions, quotas, and billing settings.
+ChromaDB and default OCR run locally. Gemini model calls use the Gemini Developer
+API key and are subject to its current quotas and billing settings.
 
 ## README index
 
@@ -102,13 +100,12 @@ pip install -r requirements.txt
 
 ### 4. Set Up Your API Key
 
-Gemini handles answer generation and optional Gemini OCR. Amazon Bedrock's
-Nova Multimodal Embeddings model creates all document and query vectors:
+This project uses the **Gemini Developer API** for both embedding calls and
+answer generation:
 
 | API | Key used | Key looks like |
 |---|---|---|
 | Gemini Developer API | `GEMINI_API_KEY` | `AIza…` |
-| Amazon Bedrock | AWS SDK default credential chain | IAM role or AWS profile |
 
 For Developer API experimentation, get a key from
 [Google AI Studio](https://aistudio.google.com/apikey), then:
@@ -123,23 +120,7 @@ Edit `.env`:
 GEMINI_API_KEY=your_actual_key_here
 ```
 
-> 💡 Gemini generation and optional Gemini OCR use the API key. Embeddings use
-> the AWS credentials available to boto3 (for example, an EC2 instance role).
-
-For Nova batch indexing, create a private S3 bucket in `us-east-1` and a Bedrock
-batch-inference service role trusted by `bedrock.amazonaws.com`, with read access
-to the input prefix and write access to the output prefix. Give the app's AWS
-identity `bedrock:InvokeModel`, `bedrock:CreateModelInvocationJob`,
-`bedrock:GetModelInvocationJob`, and `iam:PassRole` scoped to that service role;
-also grant `s3:PutObject`, `s3:GetObject`, and `s3:DeleteObject` on the job
-prefix, plus `s3:ListBucket` on the bucket with an `s3:prefix` condition for
-that prefix. Set
-`BEDROCK_BATCH_BUCKET` and `BEDROCK_BATCH_ROLE_ARN` in `.env` or
-`.env.production`. The app uses batch inference for 100 or more chunks; smaller
-indexing runs and live search queries use synchronous Nova calls. Temporary
-batch input and output objects are deleted after results are read. Nova batch
-jobs can take time to complete; if local polling times out, the job's S3 inputs
-are retained so the submitted job can finish.
+> 💡 Generation, embeddings, and optional Gemini OCR all use this same key.
 
 ### 5. Index a PDF
 
@@ -476,9 +457,9 @@ quota is exhausted — a rate limit upstream becomes a "try again later" downstr
 PDF page ──routing ─┤
                     └─ scanned / garbled ─→ rasterize → configured OCR backend
                                                      ↓
-                        Boundary-aware chunks → Nova Embeddings → ChromaDB
+                        Boundary-aware chunks → Gemini Embeddings* → ChromaDB
                                                                         ↓
-Your Question → Gemini query rewrites → Nova query vectors → vector search → RRF fusion
+Your Question → Gemini query rewrites → batched vector search → RRF fusion
                                                                         ↓
                   Gemini reranking → selected evidence → grounded answer
                                                         └→ study visual (optional)
@@ -486,11 +467,11 @@ Your Question → Gemini query rewrites → Nova query vectors → vector search
 
 YouTube follows a parallel ingestion path: `yt-dlp` reads video/playlist
 metadata, `youtube-transcript-api` retrieves timestamped captions, and the
-resulting chunks enter the same Nova embedding and ChromaDB pipeline. Answers
+resulting chunks enter the same Gemini embedding and ChromaDB pipeline. Answers
 cite transcript timestamps instead of PDF page numbers.
 
-Query planning, reranking, answer generation, and optional Gemini OCR use the
-Gemini Developer API. Document and query embeddings use Amazon Nova.
+`*` Query planning, embeddings, reranking, and answer generation use the Gemini
+Developer API.
 
 **Two defenses worth knowing about:**
 - **Per-page routing** — pages with a usable text layer skip OCR entirely, so indexing is much faster on mixed PDFs.
@@ -499,8 +480,8 @@ Gemini Developer API. Document and query embeddings use Amazon Nova.
 ### Retrieval behavior and current limitations
 
 - Gemini keeps the original question and can generate up to nine distinct rewrites.
-- Each query is embedded with Nova's `TEXT_RETRIEVAL` purpose. ChromaDB retrieves
-  candidates from the `hindi_textbook_nova_1024` collection by default.
+- All query embeddings are sent in one batch. ChromaDB retrieves five candidates
+  per query from the shared `hindi_textbook` collection.
 - Stable chunk IDs deduplicate candidates; reciprocal rank fusion (RRF) combines
   their rankings, and a text-overlap filter removes near-copy passages.
 - Gemini 3.5 Flash-Lite receives up to 15 distinct candidates and selects only the
@@ -691,13 +672,7 @@ in `.env` as shown in `.env.example`:
 | `TESSERACT_LANG` | `eng+hin+san` | OCR languages (English + Hindi + Sanskrit) |
 | `LAYER_CHECK_SAMPLE` | 3 | Pages OCR'd per document to spot-check the text layer |
 | `LAYER_CHECK_MIN_SIMILARITY` | 0.4 | Median OCR-vs-layer similarity below this → distrust the layer and OCR the whole document |
-| `BEDROCK_REGION` | `us-east-1` | Region used for synchronous Nova embedding calls and batch jobs |
-| `BEDROCK_BATCH_BUCKET` | unset | Private same-region S3 bucket; enables batch inference when set with the role ARN |
-| `BEDROCK_BATCH_ROLE_ARN` | unset | Bedrock service role used for batch inference |
-| `BEDROCK_BATCH_PREFIX` | `gyaan-sarthi/embedding-jobs` | Temporary S3 object prefix for batch inputs and outputs |
-| `BEDROCK_BATCH_POLL_SECONDS` | `15` | Delay between batch-job status checks |
-| `BEDROCK_BATCH_TIMEOUT_SECONDS` | `21600` | Maximum time to wait for one batch job |
-| `CHROMA_COLLECTION_NAME` | `hindi_textbook_nova_1024` | Chroma collection for Nova's 1024-dimensional vectors |
+| `EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model |
 | `LLM_MODEL` | `gemini-3.5-flash-lite` | Generation and query-planning model |
 | `RAG_RATE_LIMIT_ENABLED` | `0` | Enable Redis-backed admission control; set to `1` for public deployment |
 | `REDIS_URL` | unset | Managed Redis connection URL, required when admission control is enabled |
@@ -729,11 +704,14 @@ cannot reach Redis. Use a TLS `rediss://` URL, keep Redis credentials in the
 deployment secret manager, and run a Redis connectivity smoke test before
 serving public traffic.
 
-> **Embedding collection migration:** Nova uses 1024-dimensional vectors and
-> `GENERIC_INDEX` for document chunks, with `TEXT_RETRIEVAL` for query vectors.
-> Existing Gemini vectors have a different dimension and embedding space, so
-> they remain in the old `hindi_textbook` collection. Re-index documents into
-> `hindi_textbook_nova_1024` before using retrieval with this configuration.
+> **Embedding model lifecycle:** This application currently uses
+> `gemini-embedding-001`, which remains available for text-only workloads.
+> Google's live deprecation schedule lists May 14, 2028 as its earliest shutdown
+> date and recommends `gemini-embedding-2` as the replacement. Changing embedding
+> models requires rebuilding the ChromaDB index because vectors produced by
+> different models are not interchangeable. See Google's
+> [deprecation schedule](https://ai.google.dev/gemini-api/docs/deprecations?hl=en)
+> and [embeddings guide](https://ai.google.dev/gemini-api/docs/embeddings?hl=en).
 
 ## 💡 Tips
 

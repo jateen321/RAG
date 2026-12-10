@@ -5,7 +5,6 @@
 
 # ── LLM + vector store ───────────────────────────────────────────────
 google-genai>=2.0.0     # Gemini Developer API
-boto3>=1.35.0           # Amazon Bedrock embeddings and S3 batch indexing
 chromadb>=1.5           # persistent vector database
 
 # ── PDF rendering + OCR ──────────────────────────────────────────────
