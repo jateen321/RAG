@@ -1688,3 +1688,23 @@ was in `data/` at indexing time and later left it. 5 of 27 file-backed library e
 state (Gurucharan, `CIL.pdf` ×2, a résumé ×2), all present in `~/Downloads`. `data/` is
 git-ignored, so `git stash -u` cannot have removed them. Fix: copy the file back into `data/`.
 The index does not notice a missing source, so the UI still offers the broken link.
+
+## 64. Google Cloud Vision OCR re-added on `aws`, now with API-key auth (2026-12-10)
+
+🟢 **Repo-verified:** `aws` had dropped Vision in `9faf53e` (move off Google Cloud ADC). It is back
+as the default backend, ported from `main`, with one change: when `GOOGLE_VISION_API_KEY` is set
+the client is built with `client_options={"api_key": ...}` (the installed client rejects a key
+combined with other credentials); otherwise it falls back to ADC as on `main`. Tesseract and Gemini
+stay optional. `google-cloud-vision` was installed in `.venv` but missing from `requirements.txt`.
+The OCR cache fingerprint already includes `ocr_backend`, so switching backends re-OCRs instead of
+reusing Tesseract text. Cost note: `_verify_text_layer` OCRs 3 sample pages of every PDF, so
+even a clean text-layer PDF now costs ~3 Vision units. Evidence: `tests/test_google_vision_ocr.py`
+5/5; full suite 201 tests with the same 26 pre-existing failures.
+
+🟢 **Observed locally:** the first real call returned `403 PERMISSION_DENIED` "Permission denied on
+the service" (`reason: ACCESS_DENIED`, `service: vision.googleapis.com`), so the key reached Google
+but is not allowed to call Vision.
+⚪ **Hypothesis (from Google docs and forums, not yet confirmed):** the key's API restrictions omit
+Cloud Vision API, or Vision/billing is not enabled in the key's project.
+🟢 **Side note:** `_with_retry` retried this permanent 403 four times (~16 s of backoff); only
+transient errors (503/429) are worth retrying.
