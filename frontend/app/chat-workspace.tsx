@@ -926,7 +926,7 @@ export default function ChatWorkspace() {
         </button>
 
         <div className="history-heading">{isAuthenticated ? 'Recent conversations' : 'Guest session'}</div>
-        <div className="conversation-history" aria-label="Saved conversations" style={{ height: historyHeight, flexBasis: historyHeight }}>
+        <div className="conversation-history" aria-label="Saved conversations" style={{ maxHeight: historyHeight }}>
           {conversationHistory.map((conversation) => (
             <div className={`history-item ${activeConversationId === conversation.id ? 'active' : ''}`} key={conversation.id}>
               <button className="history-open" type="button" onClick={() => void loadConversation(conversation.id)} disabled={loadingConversation} title={conversation.title}>
