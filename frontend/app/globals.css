@@ -93,7 +93,13 @@ button { color: inherit; }
 .index-status small { margin-top: 2px; color: var(--muted); font-size: 9px; }
 .conversation-panel { position: relative; display: flex; flex-direction: column; min-height: 100vh; container-type: inline-size; }
 .conversation-header { position: sticky; z-index: 20; top: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 38px 17px; border-bottom: 1px solid var(--line); background: rgba(247,244,236,.96); box-shadow: 0 8px 24px rgba(23,52,46,.04); backdrop-filter: blur(12px); }
+/* Header height is capped at 15% of the visible screen height (dvh, with vh fallback). */
+.conversation-panel .conversation-header { max-height: 15vh; max-height: 15dvh; overflow: hidden; row-gap: 6px; padding-top: 10px; padding-bottom: 10px; }
+.conversation-panel .header-actions button { min-height: 34px; padding: 6px 10px; }
+.conversation-header .eyebrow { display: none; }
 .conversation-title { display: flex; align-items: center; gap: 14px; }
+.title-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.conversation-header .auth-session { flex: 0 0 auto; margin-left: 0; padding: 3px 9px; border-radius: 999px; box-shadow: none; background: var(--sage); font-size: 10px; font-weight: 650; white-space: nowrap; }
 .eyebrow { margin: 0 0 5px; color: #8b8d84; font-size: 9px; font-weight: 800; letter-spacing: .16em; }
 .conversation-header h1 { margin: 0; font-family: Georgia, serif; font-size: 23px; font-weight: 500; }
 .sidebar-toggle { display: grid; align-content: center; gap: 4px; width: 40px; height: 40px; padding: 0 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); cursor: pointer; }
@@ -101,8 +107,11 @@ button { color: inherit; }
 .sidebar-toggle:focus-visible { outline: 3px solid rgba(31,91,78,.18); outline-offset: 2px; }
 .sidebar-toggle span { display: block; width: 100%; height: 2px; border-radius: 2px; background: var(--green); }
 @container (max-width: 680px) {
-  .header-action-label { display: none; }
-  .header-actions button { width: 40px; padding: 0; }
+  .conversation-panel .conversation-header { gap: 6px 12px; padding: 6px 14px; }
+  .conversation-header h1 { font-size: 19px; }
+  .conversation-header .sidebar-toggle { width: 34px; height: 34px; padding: 0 9px; }
+  .header-actions { flex: 1 1 100%; flex-wrap: nowrap; margin-left: 0; }
+  .header-actions button { flex: 1 1 auto; min-width: 0; min-height: 34px; padding: 4px 6px; font-size: 10.5px; white-space: normal; text-align: center; line-height: 1.2; }
 }
 .welcome-state { width: min(620px, calc(100% - 60px)); margin: auto; padding: 42px 0 148px; text-align: center; }
 .welcome-seal { display: grid; place-items: center; width: 56px; height: 56px; margin: 0 auto 22px; border: 1px solid #aeb8ac; border-radius: 48% 52% 44% 56%; font-family: Georgia, serif; font-size: 25px; color: var(--green); background: var(--sage); transform: rotate(3deg); }
@@ -313,7 +322,6 @@ div.document-card:hover { border-color: transparent; background: transparent; }
   .image-generation-offer { align-items: stretch; flex-direction: column; gap: 10px; }
   .image-generation-offer button { align-self: flex-start; }
   .composer-footer span { max-width: 75%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .conversation-header .auth-session { flex: 1 1 100%; justify-content: flex-end; max-width: 100%; margin-left: 0; }
   .toast { right: 12px; bottom: 12px; left: 12px; max-width: none; }
   .modal { padding: 26px 22px; }
 }

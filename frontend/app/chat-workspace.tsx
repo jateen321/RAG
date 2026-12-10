@@ -990,22 +990,21 @@ export default function ChatWorkspace() {
             <button className="sidebar-toggle" type="button" onClick={toggleLibrary} aria-label="Toggle library sidebar" aria-controls="library-sidebar">
               <span /><span /><span />
             </button>
-            <div><span className="eyebrow">STUDY WORKSPACE</span><h1>Ask your books</h1></div>
+            <div><span className="eyebrow">STUDY WORKSPACE</span><div className="title-line"><h1>Ask your books</h1><AuthSession /></div></div>
           </div>
           {isAuthenticated && (
             <div className="header-actions" role="group" aria-label="Manage your library">
-              <button type="button" onClick={() => fileInput.current?.click()} aria-label="Add a document" title="Add a document">
-                <span aria-hidden="true">↑</span><span className="header-action-label">Add a document</span>
+              <button type="button" onClick={() => fileInput.current?.click()} aria-label="Upload PDF / TXT / MD" title="Upload PDF / TXT / MD">
+                <span aria-hidden="true">↑</span><span className="header-action-label">Upload PDF / TXT / MD</span>
               </button>
-              <button type="button" onClick={() => folderInput.current?.click()} aria-label="Add a folder" title="Add a folder">
-                <span aria-hidden="true">▤</span><span className="header-action-label">Add a folder</span>
+              <button type="button" onClick={() => folderInput.current?.click()} aria-label="Upload a folder" title="Upload a folder">
+                <span aria-hidden="true">▤</span><span className="header-action-label">Upload a folder</span>
               </button>
-              <button type="button" onClick={() => setYoutubeOpen(true)} aria-label="Add YouTube" title="Add YouTube">
-                <span aria-hidden="true">▶</span><span className="header-action-label">Add YouTube</span>
+              <button type="button" onClick={() => setYoutubeOpen(true)} aria-label="Add YouTube video or playlist" title="Add YouTube video or playlist">
+                <span aria-hidden="true">▶</span><span className="header-action-label">Add YouTube video or playlist</span>
               </button>
             </div>
           )}
-          <AuthSession />
           <input ref={fileInput} className="visually-hidden" type="file" accept="application/pdf,text/plain,text/markdown,.pdf,.txt,.md" onChange={chooseFile} tabIndex={-1} aria-hidden="true" />
           <input
             ref={(node) => {
