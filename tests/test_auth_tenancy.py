@@ -229,7 +229,7 @@ class FirebaseAuthenticationTests(unittest.TestCase):
                 self.assertEqual(private_file.read_bytes(), b"private")
         index_document.assert_called_once_with(
             pages, "notes.txt", "text", file_path=private_file,
-            owner_id="ordinary-user",
+            owner_id="ordinary-user", on_progress=ANY,
         )
 
     def test_youtube_import_uses_the_authenticated_users_corpus(self):

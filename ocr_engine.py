@@ -255,7 +255,7 @@ def _verify_text_layer(doc) -> bool:
     return trusted
 
 
-def _ocr_pages(doc, page_nums: list[int], progress=None, task=None) -> dict[int, str]:
+def _ocr_pages(doc, page_nums: list[int], progress=None, task=None, on_page=None) -> dict[int, str]:
     """OCR the given pages, concurrently when OCR_MAX_WORKERS > 1.
 
     Only the network call is parallel. Each chunk is rasterized and encoded on
@@ -309,6 +309,8 @@ def _ocr_pages(doc, page_nums: list[int], progress=None, task=None) -> dict[int,
         results[n] = text
         if progress is not None:
             progress.update(task, advance=1)
+        if on_page is not None:
+            on_page()
 
     def _failed(n, exc):
         console.print(f"   [red]page {n + 1}: OCR failed — {exc}[/red]")
@@ -362,12 +364,15 @@ def _ocr_pages(doc, page_nums: list[int], progress=None, task=None) -> dict[int,
     return results
 
 
-def extract_text_from_pdf(pdf_path: str) -> list[dict]:
+def extract_text_from_pdf(pdf_path: str, on_progress=None) -> list[dict]:
     """
     Extract text from a PDF, routing each page to the right method.
 
     Args:
         pdf_path: Path to the PDF file.
+        on_progress: Optional ``(stage, done, total)`` callback, called with
+            stage ``"reading"`` as pages finish, so the API can show live
+            page counts. The terminal progress bar is unaffected.
 
     Returns:
         List of dicts with keys: 'page', 'text', 'method'
@@ -416,8 +421,23 @@ def extract_text_from_pdf(pdf_path: str) -> list[dict]:
     ) as progress:
         task = progress.add_task("🔍 Extracting text", total=total_pages)
         progress.update(task, advance=method_counts["direct"])  # direct pages are free
+
+        # _done runs on this thread in both OCR paths (workers only make the
+        # network call), so a plain counter is safe here.
+        pages_read = method_counts["direct"]
+        if on_progress is not None:
+            on_progress("reading", pages_read, total_pages)
+
+        def _page_finished():
+            nonlocal pages_read
+            pages_read += 1
+            on_progress("reading", pages_read, total_pages)
+
         if ocr_pages:
-            ocr_text = _ocr_pages(doc, ocr_pages, progress, task)
+            ocr_text = _ocr_pages(
+                doc, ocr_pages, progress, task,
+                on_page=_page_finished if on_progress is not None else None,
+            )
 
     # ── Assemble in page order ───────────────────────────────────────
     pages_text = []

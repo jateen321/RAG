@@ -477,6 +477,7 @@ def index_chunks(
     document_key: str | None = None,
     source_metadata: dict | None = None,
     owner_id: str | None = None,
+    on_progress=None,
 ) -> int:
     """Embed and store already-created chunks from any source adapter.
 
@@ -485,6 +486,9 @@ def index_chunks(
     metadata and passed through retrieval. ``document_key`` is the stable
     identity of the source; YouTube uses a video ID so title changes replace
     the same document instead of creating a duplicate.
+
+    ``on_progress(stage, done, total)`` reports stage ``"embedding"`` with
+    passages stored so far, so the API can show progress after OCR is done.
     """
     if not chunks:
         console.print("[red]❌ No text chunks created.[/red]")
@@ -539,6 +543,8 @@ def index_chunks(
         )
     ]
     resumed = len(chunks) - len(pending)
+    if on_progress is not None:
+        on_progress("embedding", resumed, len(chunks))
     if resumed:
         console.print(
             f"   [dim]↩️  Resuming: {resumed}/{len(chunks)} chunks already "
@@ -585,6 +591,8 @@ def index_chunks(
                     metadatas=[_metadata_for(i) for i in positions],
                 )
                 progress.update(task, advance=len(positions))
+                if on_progress is not None:
+                    on_progress("embedding", resumed + start + len(positions), len(chunks))
 
                 if start + EMBED_BATCH_SIZE < len(pending):
                     time.sleep(_pace_delay)
@@ -632,6 +640,7 @@ def index_document(
     source_metadata: dict | None = None,
     file_path=None,
     owner_id: str | None = None,
+    on_progress=None,
 ) -> int:
     """
     Index extracted text into ChromaDB.
@@ -733,6 +742,7 @@ def index_document(
         return index_chunks(
             all_chunks, source_name, source_type,
             document_key=identity, source_metadata=metadata, owner_id=owner_id,
+            on_progress=on_progress,
         )
 
 

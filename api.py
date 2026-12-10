@@ -2,6 +2,8 @@
 
 import logging
 import os
+import re
+import threading
 from functools import wraps
 from inspect import signature
 from pathlib import Path
@@ -797,14 +799,56 @@ async def index_file(
     }
 
 
+# ── Upload progress ──────────────────────────────────────────────────────
+# One HTTP request can only answer once, at the end. To show "page 37 of 120"
+# while /upload is still running, the browser makes up a job id, sends it with
+# the upload, and polls GET /upload/progress/{job_id} on a second connection.
+#
+# The store is an in-memory dict, so it assumes ONE server process (the
+# Dockerfile runs uvicorn without --workers). With several workers a poll could
+# land on a process that never saw the job; that would need a shared store.
+_upload_progress: dict[tuple[str, str], dict] = {}
+_upload_progress_lock = threading.Lock()
+_UPLOAD_JOB_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
+
+
+def _set_upload_progress(key: tuple[str, str], stage: str, done: int = 0, total: int = 0) -> None:
+    # Called from threadpool threads; replace the whole entry under the lock.
+    with _upload_progress_lock:
+        _upload_progress[key] = {"stage": stage, "done": done, "total": total}
+
+
+@app.get("/upload/progress/{job_id}")
+async def upload_progress(
+    job_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    """Live stage and counts for an /upload that is still running.
+
+    Deliberately NOT rate limited: sharing the ingest concurrency lease would
+    make every poll fail as "busy" while its own upload holds the lease.
+    """
+    with _upload_progress_lock:
+        progress = _upload_progress.get((user.uid, job_id))
+    if progress is None:
+        raise HTTPException(status_code=404, detail="No upload is running with this id.")
+    return dict(progress)
+
+
 @app.post("/upload", status_code=status.HTTP_201_CREATED)
 @_rate_limited(rates=("ingest",), concurrency=("ingest",))
 async def upload_document(
     file: UploadFile = File(...),
     relative_path: str | None = Form(default=None),
+    job_id: str | None = Form(default=None),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict:
-    """Save and index a shared or private document, reusing local copies."""
+    """Save and index a shared or private document, reusing local copies.
+
+    With ``job_id``, live progress is readable at /upload/progress/{job_id}.
+    """
+    if job_id is not None and not _UPLOAD_JOB_ID.fullmatch(job_id):
+        raise HTTPException(status_code=400, detail="Invalid upload job id.")
     original_name = Path(file.filename or "").name
     if not original_name or original_name in {".", ".."}:
         raise HTTPException(status_code=400, detail="A document filename is required.")
@@ -842,9 +886,16 @@ async def upload_document(
 
     from indexer import index_document, is_document_indexed
 
+    progress_key = (user.uid, job_id) if job_id else None
+
+    def report_progress(stage: str, done: int, total: int) -> None:
+        if progress_key is not None:
+            _set_upload_progress(progress_key, stage, done, total)
+
     total = 0
     created_by_request = False
     used_existing_file = destination.exists()
+    report_progress("saving", 0, 0)
     try:
         if not used_existing_file:
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -870,16 +921,21 @@ async def upload_document(
                 detail=f"'{source_name}' is already indexed in the library.",
             )
 
-        pages = await run_in_threadpool(_extract_document, destination)
+        report_progress("reading", 0, 0)
+        pages = await run_in_threadpool(
+            _extract_document, destination, on_progress=report_progress,
+        )
         if not pages:
             raise HTTPException(
                 status_code=422,
                 detail="No readable text could be extracted from this document.",
             )
+        report_progress("embedding", 0, 0)
         chunks = await run_in_threadpool(
             index_document, pages, source_name, SOURCE_TYPES[extension],
             file_path=destination,
             owner_id=corpus_owner_id,
+            on_progress=report_progress,
         )
     except ValueError as exc:
         if created_by_request:
@@ -899,6 +955,9 @@ async def upload_document(
         raise
     finally:
         await file.close()
+        if progress_key is not None:
+            with _upload_progress_lock:
+                _upload_progress.pop(progress_key, None)
 
     return {
         "source": source_name,

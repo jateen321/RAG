@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from fastapi.testclient import TestClient
 
@@ -185,6 +185,7 @@ class DocumentUploadValidationTests(unittest.TestCase):
                     pages, filename, source_type,
                     file_path=shared_file,
                     owner_id=api.SHARED_CORPUS_OWNER_ID,
+                    on_progress=ANY,
                 )
 
     def test_existing_unindexed_pdf_is_indexed_without_overwrite(self):
@@ -211,6 +212,7 @@ class DocumentUploadValidationTests(unittest.TestCase):
             index_document.assert_called_once_with(
                 pages, "lesson.pdf", "pdf", file_path=existing.resolve(),
                 owner_id=api.SHARED_CORPUS_OWNER_ID,
+                on_progress=ANY,
             )
 
         self.assertEqual(response.status_code, 201)
@@ -261,6 +263,7 @@ class DocumentUploadValidationTests(unittest.TestCase):
                 pages, "psychology/lesson.pdf", "pdf",
                 file_path=shared_file,
                 owner_id=api.SHARED_CORPUS_OWNER_ID,
+                on_progress=ANY,
             )
 
     def test_upload_rejects_relative_path_traversal(self):

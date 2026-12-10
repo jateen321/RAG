@@ -101,7 +101,7 @@ def extract_text_document(document_path: Path) -> list[dict]:
     return [{"page": 1, "text": text, "method": "text"}] if text.strip() else []
 
 
-def extract_document(document_path: Path) -> list[dict]:
+def extract_document(document_path: Path, on_progress=None) -> list[dict]:
     """Extract a supported document using PDF routing or direct UTF-8 reading.
 
     PDF results are cached to disk. OCR is the slow, BILLED half of ingestion
@@ -110,6 +110,9 @@ def extract_document(document_path: Path) -> list[dict]:
 
     Only PDFs are cached -- re-reading a .txt is free, so caching it would add
     staleness risk for no gain.
+
+    ``on_progress(stage, done, total)`` is passed through to the PDF reader so
+    callers can show live page counts.
     """
     extension = document_path.suffix.lower()
     if extension not in SUPPORTED_DOCUMENT_EXTENSIONS:
@@ -124,11 +127,13 @@ def extract_document(document_path: Path) -> list[dict]:
         Console().print(
             f"   [green]💾 OCR cache hit[/green] — {len(cached)} pages, no OCR calls."
         )
+        if on_progress is not None:
+            on_progress("reading", len(cached), len(cached))
         return cached
 
     from ocr_engine import extract_text_from_pdf
 
-    pages = extract_text_from_pdf(str(document_path))
+    pages = extract_text_from_pdf(str(document_path), on_progress=on_progress)
     save_cached_pages(document_path, pages)
     return pages
 
