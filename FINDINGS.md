@@ -8,7 +8,7 @@ Consolidated findings for the Hindi/English RAG app. Each result is tagged with 
   ported into this repo. *Action: port the script/results back to make it reproducible here.*
 - ⚪ **Hypothesis** — believed/expected, not yet measured.
 
-Last updated: 2026-10-19.
+Last updated: 2026-12-10.
 
 - 🟢 **Repo-verified (2026-10-19):** Single-user mode skips application sign-in and treats every request as the local administrator. The production Compose file publishes ports 80/443, so deployment ingress must be restricted at the VM firewall/security group.
 
@@ -1526,6 +1526,10 @@ owns the ingestion concurrency lease. The frontend submits folder files as indep
 closed tab cannot strand a parent batch lock. The old process-local/parent-job behavior above is
 retained only as historical context.
 
+**Revised 2026-12-10 (🟢 repo-verified):** that worker was reverted (`44b24f8`); `index_jobs.py` is
+gone on the `aws` branch, and `/upload` again indexes inside the request and returns `201`. See §60
+for the progress store that replaced it, which carries the same single-process caveat.
+
 ## 48. Local Chroma state limits horizontal scaling (2026-09-16)
 
 🟢 **Repo-verified:** `docker-compose.production.yml` mounts `./chroma_db`, uploaded `./data`, and
@@ -1624,3 +1628,38 @@ backend.
 🟢 **Dependency-verified:** the installed `youtube-transcript-api` maps HTTP 429 to `IpBlocked` and
 wraps other HTTP errors in `YouTubeRequestFailed`, storing the status in its `reason` text. Retry
 classification must handle both the named rate-limit exception and the wrapped 503 status.
+
+## 60. Upload progress: the screen "froze" because of the dialog, not the server (2026-12-10)
+
+🟢 **Repo-verified:** `/upload` already ran OCR and embedding via `run_in_threadpool`, so the API
+stayed responsive. The freeze was the frontend: a full-screen `.modal-backdrop` stayed up with Cancel
+disabled until every file finished. Fix: an `uploadJob` state outside the dialog drives a header pill
+(end of the "Ask your books" row); the dialog can be hidden and reopened by clicking the pill.
+
+🟢 **Repo-verified:** one HTTP request answers only once, so page counts need a second channel. The
+browser sends a `job_id` with `/upload` and polls `GET /upload/progress/{job_id}` →
+`{stage, done, total}` (`reading` = pages, `embedding` = passages). An `on_progress` callback is
+threaded through `extract_document` → `extract_text_from_pdf` → `_ocr_pages` and `index_chunks`.
+The poll endpoint must NOT share the `ingest` concurrency lease, or its own upload makes every poll
+"busy". The store is an in-memory dict, so it assumes one Uvicorn process (as §47). Evidence:
+`tests/test_upload_progress.py` 5/5 pass. **Not done yet:** the header pill does not poll this
+endpoint, so it still counts files, not pages.
+
+🟢 **Repo-verified:** the full suite has 26 failures (16 fail + 10 error, Firebase/guest-auth tests)
+that predate this work: identical failure list on the parent commit (190 tests) and after (195).
+
+## 61. Closing the dev terminal orphaned the frontend and "disconnected" the library (2026-12-10)
+
+🟢 **Repo-verified:** `dev.py` starts each child with `start_new_session=True` and stops them in a
+`finally`, but handled only SIGINT/SIGTERM. Closing a terminal sends SIGHUP, which ended `dev.py`
+without the `finally`; the children, in their own sessions, never got the hang-up. Observed: nothing
+on port 8000, no `dev.py` process, a 9-hour-old orphaned `vinext dev` still serving port 3000, so
+the page loaded but every library request failed. Fix: `dev.py` now treats SIGHUP like Ctrl+C; the
+new `ShutdownTests` fails without it (`KeyError: SIGHUP`) and passes with it. SIGKILL still cannot be
+caught. Recovery: `lsof -nP -iTCP:3000 -sTCP:LISTEN`, stop the leftover, restart.
+
+⚪ **Hypothesis:** the backend died later than `dev.py`, when `.py` edits made Uvicorn's reloader
+print "Reloading…" to the closed terminal. Not reproduced.
+
+🟢 **Repo-verified:** `dev.py` binds `::1`, so `curl http://127.0.0.1:8000/health` fails (HTTP 000)
+while `http://[::1]:8000/health` returns 200. Probe the IPv6 loopback before declaring it down.
