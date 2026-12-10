@@ -170,6 +170,7 @@ type PendingUpload = {
 
 // Lives outside the dialog so progress keeps showing in the header after the dialog is closed.
 type UploadJob = {
+  selection: PendingUpload; // kept so clicking the header pill can reopen the dialog
   total: number;
   done: number;
   current: string;
@@ -683,7 +684,7 @@ export default function ChatWorkspace() {
     const job = pendingUpload;
     if (!job) return;
     setBusyAction('upload');
-    setUploadJob({ total: job.files.length, done: 0, current: job.files[0]?.name ?? '', waiting: false });
+    setUploadJob({ selection: job, total: job.files.length, done: 0, current: job.files[0]?.name ?? '', waiting: false });
     const indexed: string[] = [];
     const failures: string[] = [];
 
@@ -1024,14 +1025,14 @@ export default function ChatWorkspace() {
             </button>
             <div><span className="eyebrow">STUDY WORKSPACE</span><div className="title-line"><h1>Ask your books</h1><AuthSession /></div></div>
             {uploadJob && (
-              <div className="index-progress" role="status" aria-live="polite" title={`Indexing ${uploadJob.current}`}>
+              <button type="button" className="index-progress" onClick={() => setPendingUpload(uploadJob.selection)} aria-live="polite" aria-label={`Indexing ${uploadJob.current}. Show progress`} title="Show indexing progress">
                 <span className="index-progress-spinner" aria-hidden="true" />
                 <span className="index-progress-text">
                   <strong>{uploadJob.waiting ? 'Waiting for another import…' : `Indexing ${Math.min(uploadJob.done + 1, uploadJob.total)}/${uploadJob.total}`}</strong>
                   <small>{uploadJob.current}</small>
                 </span>
                 <span className="index-progress-bar" aria-hidden="true"><span style={{ width: `${(uploadJob.done / uploadJob.total) * 100}%` }} /></span>
-              </div>
+              </button>
             )}
           </div>
           {isAuthenticated && (
@@ -1296,13 +1297,13 @@ export default function ChatWorkspace() {
             <button className="modal-close" type="button" onClick={closeUploadDialog} aria-label="Close">×</button>
             <span className="modal-icon">{pendingUpload.folderName ? 'DIR' : 'DOC'}</span>
             <p className="eyebrow">ADD TO YOUR LIBRARY</p>
-            <h2 id="upload-title">Index this {pendingUpload.folderName ? 'folder' : 'document'}?</h2>
+            <h2 id="upload-title">{uploadJob ? 'Indexing' : 'Index'} this {pendingUpload.folderName ? 'folder' : 'document'}{uploadJob ? '…' : '?'}</h2>
             <p className="modal-copy">Gyaan Sarthi will extract the text, create searchable passages, and preserve the selected folder path in your local library.</p>
             <div className="selected-file"><BookIcon /><span><strong>{pendingUpload.folderName || pendingUpload.files[0].name}</strong><small>{pendingUpload.folderName ? `${pendingUpload.files.length} supported document${pendingUpload.files.length === 1 ? '' : 's'} (including nested folders)` : `${(pendingUpload.files[0].size / 1024 / 1024).toFixed(1)} MB`}</small></span></div>
             {pendingUpload.folderName && (pendingUpload.skippedUnsupported > 0 || pendingUpload.skippedOversize > 0) && (
               <p className="selection-note">Skipped: {pendingUpload.skippedUnsupported} unsupported, {pendingUpload.skippedOversize} over 500 MB.</p>
             )}
-            <div className="modal-actions"><button type="button" className="secondary" onClick={closeUploadDialog}>{uploadJob ? 'Hide' : 'Cancel'}</button><button type="button" className="primary" onClick={() => void uploadDocument()} disabled={busyAction === 'upload'}>{uploadJob ? (uploadJob.waiting ? `Waiting for another import… (${uploadJob.done}/${uploadJob.total})` : `Indexing ${uploadJob.done}/${uploadJob.total}…`) : 'Upload & index'}</button></div>
+            <div className="modal-actions"><button type="button" className="secondary" onClick={closeUploadDialog}>{uploadJob ? 'Hide' : 'Cancel'}</button><button type="button" className="primary" onClick={() => void uploadDocument()} disabled={busyAction === 'upload'}>{uploadJob ? (uploadJob.waiting ? `Waiting for another import… (${uploadJob.done}/${uploadJob.total})` : `Indexing ${Math.min(uploadJob.done + 1, uploadJob.total)}/${uploadJob.total}…`) : 'Upload & index'}</button></div>
           </section>
         </div>
       )}

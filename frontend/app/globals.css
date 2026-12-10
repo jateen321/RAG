@@ -90,7 +90,9 @@ button { color: inherit; }
 .header-actions button:focus-visible { outline: 3px solid rgba(31,91,78,.18); outline-offset: 2px; }
 .header-actions button > span[aria-hidden] { color: var(--orange); font-size: 15px; }
 .header-actions button:disabled { opacity: .5; cursor: not-allowed; }
-.index-progress { position: relative; display: flex; flex: 0 1 auto; margin-left: auto; align-items: center; gap: 8px; min-width: 0; max-width: 220px; min-height: 34px; padding: 5px 10px 7px; overflow: hidden; border: 1px solid #c9d6c6; border-radius: 8px; background: var(--sage); }
+.index-progress { position: relative; display: flex; flex: 0 1 auto; margin-left: auto; align-items: center; gap: 8px; min-width: 0; max-width: 220px; min-height: 34px; padding: 5px 10px 7px; overflow: hidden; border: 1px solid #c9d6c6; border-radius: 8px; background: var(--sage); font: inherit; text-align: left; cursor: pointer; }
+.index-progress:hover { border-color: #aeb8ac; background: #d4e0d0; }
+.index-progress:focus-visible { outline: 3px solid rgba(31,91,78,.18); outline-offset: 2px; }
 .index-progress-spinner { flex: 0 0 auto; width: 12px; height: 12px; border: 2px solid rgba(31,91,78,.2); border-top-color: var(--green); border-radius: 50%; animation: index-spin .8s linear infinite; }
 .index-progress-text { display: grid; min-width: 0; line-height: 1.2; }
 .index-progress-text strong { color: var(--green); font-size: 10.5px; white-space: nowrap; }
