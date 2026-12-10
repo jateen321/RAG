@@ -1663,3 +1663,18 @@ print "Reloading…" to the closed terminal. Not reproduced.
 
 🟢 **Repo-verified:** `dev.py` binds `::1`, so `curl http://127.0.0.1:8000/health` fails (HTTP 000)
 while `http://[::1]:8000/health` returns 200. Probe the IPv6 loopback before declaring it down.
+
+## 62. Saving `.env` mid-upload restarts the backend and kills the import (2026-12-10)
+
+🟢 **Observed locally:** `making-india-awesome-chetan-bhagat.pdf` (124 pages: 122 direct, 2 OCR →
+471 passages, 24 embedding batches of 20) reached ~76% embedding after ~18 min, then the dev log
+showed `↻ .env changed` → `■ Stopping FastAPI backend...` at least 5 times; `.env` mtime 20:48:09.
+`dev.py` restarts the backend on any `.env` change, which ends the in-flight `/upload`. The book is
+absent from the library afterwards. Embedding pace was ~1 min/batch with no 429/quota lines in the
+retained log (cause of the slowness not established).
+
+🟢 **Repo-verified (recovery):** re-uploading is cheap. The OCR cache
+(`evaluation/ocr_cache/bad79b3ad9d9.json`) skips OCR, and `index_chunks` resumes any chunk whose id
+and `content_hash` are already stored, so only the unstored ~24% is embedded again.
+
+⚪ **Unknown:** what saved `.env` repeatedly. Avoid editing `.env` while an import runs.
