@@ -1688,3 +1688,30 @@ was in `data/` at indexing time and later left it. 5 of 27 file-backed library e
 state (Gurucharan, `CIL.pdf` ×2, a résumé ×2), all present in `~/Downloads`. `data/` is
 git-ignored, so `git stash -u` cannot have removed them. Fix: copy the file back into `data/`.
 The index does not notice a missing source, so the UI still offers the broken link.
+
+## 64. OCR.space is the default OCR backend; Engine 2 beats Engine 3 for Hindi (2026-12-10)
+
+Context: a Google Cloud Vision port (API-key auth) was tried and fully reverted the same day; its
+key returned `403 PERMISSION_DENIED`. OCR.space replaced it.
+
+🟢 **Measured locally**, page 2 of `027. Bhagya Likhne Ki Kalam - Karm.pdf` (Hindi, 300 DPI):
+
+| | Engine 2 | Engine 3 |
+|---|---|---|
+| Time | 2.6 s | 8.8 s |
+| Errors seen | one stray `米` | `पुनर्रस्थापना` (doubled र) |
+| Output | plain text | Markdown (`# **…**`), which would pollute chunks |
+| Free quota | 25,000/month | 1,000/month |
+
+Engine 2 is the default (`OCR_SPACE_ENGINE`). The grayscale PNG (141 KB) was smaller than JPEG
+q85 (402 KB) for this clean scan, so PNG is sent when it fits and JPEG/downscaling is only the
+fallback for the free plan's 1 MB limit.
+
+🟢 **Repo-verified:** `_PermanentOCRError` makes `_with_retry` fail fast on a rejected key, quota, or
+validation error (the Vision 403 had been retried 4×, ~16 s). Timeouts (`FileParseExitCode -20`),
+429 and 5xx are retried. OCR.space returns `\r\n`; normalised to `\n`. Evidence:
+`tests/test_ocr_space.py` 9/9; full suite 205 tests with the 26 pre-existing failures; one real
+page through `_ocr_page` in 2.5 s.
+
+⚪ **Quota risk (from the docs, not hit yet):** the free plan allows 500 requests/day per IP, and
+`_verify_text_layer` spends 3 OCR calls on every PDF, so a large scanned book can exhaust a day.
