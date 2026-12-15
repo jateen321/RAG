@@ -1778,5 +1778,8 @@ free `youtube-transcript-api` first (2 requests: list, then fetch), paid fallbac
 | Video from a playlist (flat listing) | 505 | **89 (18%)** |
 
 Flat listing is the cost: its entries usually carry id, title and duration but not the upload
-date. ⚪ Not tested: whether `yt-dlp` works from the AWS VM at all (cloud IPs are often blocked;
-the code then falls back to single videos by ID).
+date. 🟢 **Tested from the AWS VM (2026-12-15), inside the backend container:** YouTube blocks both
+free paths. `yt-dlp` → `Sign in to confirm you're not a bot`; `youtube-transcript-api` → IP ban
+(its error suggests proxies). So on the VM, playlists/channels cannot be listed, and captions
+depend entirely on the paid fallbacks (`YOUTUBE_TRANSCRIPT_AI_API_KEY`, `SERPAPI_YOUTUBE_KEY`).
+⚪ Not checked: whether the running October image already has those fallbacks.
