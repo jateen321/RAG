@@ -1790,3 +1790,13 @@ Fix: rebuild the backend image. Neither fallback can list playlists or channels.
 **Done 2026-12-15:** backend image rebuilt from `b054558` and only the backend recreated
 (`up -d --no-deps`); healthy, fallback code present (4 matches), site HTTP 200. Frontend is still
 the October image. ⚪ Not yet tested: a real YouTube ingest through the app.
+
+## 67. Chat "Request failed (500)" on the VM is Gemini overload, not the VM (2026-12-15)
+
+🟢 **From the VM backend logs:** every 500 on `POST /ask` ends in
+`google.genai.errors.ServerError: 503 UNAVAILABLE ... This model is currently experiencing high
+demand` (`gemini-3.5-flash-lite`), raised at three call sites: `generate_queries`
+(`retrieval_pipeline.py:135`), `rerank_candidates` (`:267`) and the final answer
+(`rag_engine.py:446`). A request between them returned 200, so the failures are intermittent.
+`llm_client.get_client()` sets no retry, so one 503 fails the whole question, and the API turns
+it into a generic 500.
