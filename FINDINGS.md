@@ -1732,7 +1732,20 @@ stack up for 2 minutes, no user traffic:
 | redis | 11 MiB |
 
 The backend is ~275 MiB above the estimate (~200 MB imports + ~290 MB HNSW index for 23,623 ×
-3,072-dim vectors). ⚪ Unknown yet: whether the index was loaded before the snapshot (Chroma may
-load it on the first query), so the number may grow after the first `/ask`.
+3,072-dim vectors).
+
+🟢 **Measured on the VM, one `/ask` from inside the backend container** (status 200, 24.8 s;
+`memory.peak` read from the container's cgroup):
+
+| Backend | now | peak since start |
+|---|---|---|
+| Before any query (up 4 min) | 765 MiB | **1,074 MiB** |
+| After one query | **1,113 MiB** | **1,261 MiB** |
+
+VM after the query: 1,298 MB used, **401 MB available**, swap 36 MB in use.
+
+- The first query added ~350 MiB that stays. That matches the ~290 MB index, which suggests
+  Chroma loads the index lazily on first use (inferred from the size match, not proven).
+- ⚪ Unexplained: the backend already peaked at 1,074 MiB during startup, before any query.
 
 Doc mismatch: `deploy/README.md` assumes an Ubuntu VM and user `ubuntu`; this VM needs `ec2-user`.
