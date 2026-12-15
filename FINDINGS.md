@@ -1757,3 +1757,8 @@ The health response also lists every document name to anyone who can reach the U
 - The index holds duplicate copies of some books under two names (e.g. `CIL.pdf` and
   `data/CIL.pdf`, `SRIMAD-BHAGAVAD-GITA.pdf` 857 chunks and `data/SRIMAD-BHAGAVAD-GITA.pdf` 240),
   so part of the index memory is spent on duplicates.
+
+🟢 **VM resized to `t4g.medium` (4 GB)** (instance metadata; booted 2026-12-15 01:02). After
+restarting the October images with `up -d --no-build`: all 4 containers healthy, site HTTP 200
+in 1.2 s, **1,973 MB available**, swap 0. An image rebuild of `b054558` was started and
+cancelled, so the running app is still the October code.
