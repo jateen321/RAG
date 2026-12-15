@@ -1749,3 +1749,11 @@ VM after the query: 1,298 MB used, **401 MB available**, swap 36 MB in use.
 - ⚪ Unexplained: the backend already peaked at 1,074 MiB during startup, before any query.
 
 Doc mismatch: `deploy/README.md` assumes an Ubuntu VM and user `ubuntu`; this VM needs `ec2-user`.
+
+🟢 **VM state ~20 min later, idle** (still the October images): backend **1.27 GiB**, swap
+**727 MB** used (was 36 MB), 418 MB available. Public site HTTP 200 in 1.3 s, but
+`GET /api/health` took **24.7 s**: it runs `get_stats` over all **24,528 chunks** on every call.
+The health response also lists every document name to anyone who can reach the URL.
+- The index holds duplicate copies of some books under two names (e.g. `CIL.pdf` and
+  `data/CIL.pdf`, `SRIMAD-BHAGAVAD-GITA.pdf` 857 chunks and `data/SRIMAD-BHAGAVAD-GITA.pdf` 240),
+  so part of the index memory is spent on duplicates.
