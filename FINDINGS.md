@@ -1782,4 +1782,8 @@ date. 🟢 **Tested from the AWS VM (2026-12-15), inside the backend container:*
 free paths. `yt-dlp` → `Sign in to confirm you're not a bot`; `youtube-transcript-api` → IP ban
 (its error suggests proxies). So on the VM, playlists/channels cannot be listed, and captions
 depend entirely on the paid fallbacks (`YOUTUBE_TRANSCRIPT_AI_API_KEY`, `SERPAPI_YOUTUBE_KEY`).
-⚪ Not checked: whether the running October image already has those fallbacks.
+🟢 **Why the fallbacks don't help on the VM:** the running October image has **0** lines of
+`_fetch_with_transcript_ai` / `_fetch_with_serpapi`; the code arrived later (`b054558` is on disk,
+not built). The keys do reach the container. Called directly from the container, both services
+work: youtube-transcript.ai HTTP 200 (9 requests left today), SerpApi HTTP 200 with 467 segments.
+Fix: rebuild the backend image. Neither fallback can list playlists or channels.
