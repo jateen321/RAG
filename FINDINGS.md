@@ -1762,3 +1762,21 @@ The health response also lists every document name to anyone who can reach the U
 restarting the October images with `up -d --no-build`: all 4 containers healthy, site HTTP 200
 in 1.2 s, **1,973 MB available**, swap 0. An image rebuild of `b054558` was started and
 cancelled, so the running app is still the October code.
+
+## 66. YouTube metadata: one cheap listing call, but playlist videos lose their upload date (2026-12-15)
+
+🟢 **Repo-verified (code read):** `ingest_youtube` makes **one** `yt-dlp` `extract_info` call per
+URL with `extract_flat="in_playlist"`, so a playlist or channel is listed without opening each
+video's page. Already-indexed videos are skipped before any network call; captions come from the
+free `youtube-transcript-api` first (2 requests: list, then fetch), paid fallbacks only after.
+
+🟢 **Measured in the Mac index** (chunks by `video_id`):
+
+| Source | Chunks | With `upload_date` |
+|---|---|---|
+| Single video URL (full extraction) | 739 | 739 (100%) |
+| Video from a playlist (flat listing) | 505 | **89 (18%)** |
+
+Flat listing is the cost: its entries usually carry id, title and duration but not the upload
+date. ⚪ Not tested: whether `yt-dlp` works from the AWS VM at all (cloud IPs are often blocked;
+the code then falls back to single videos by ID).
