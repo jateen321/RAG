@@ -7,7 +7,7 @@ import time
 from collections import Counter
 
 from google.genai import types
-from google.genai.errors import ClientError
+from google.genai.errors import APIError
 
 from config import (
     LLM_MODEL,
@@ -31,7 +31,7 @@ from llm_client import get_client
 from retriever import retrieve, retrieve_many
 
 logger = logging.getLogger(__name__)
-_client = get_client()
+_client = get_client(retry=True)
 
 QUERY_PLANNER_PROMPT = """You plan searches for a multilingual document RAG system.
 
@@ -148,7 +148,9 @@ def generate_queries(question: str, catalog: list[dict]) -> list[str]:
         return _unique_queries(
             question, rewrites, maximum=QUERY_REWRITE_MAX_QUERIES
         )
-    except (ClientError, json.JSONDecodeError, TypeError, ValueError) as exc:
+    # APIError covers both 4xx and 5xx: an overloaded model (503) must not fail
+    # the question when the original query alone can still be searched.
+    except (APIError, json.JSONDecodeError, TypeError, ValueError) as exc:
         logger.warning("Query rewriting failed; using original query: %s", exc)
         return [question]
 
@@ -296,7 +298,7 @@ def rerank_candidates(
                 f"Reranker selected {len(ordered)} valid candidates; minimum is {minimum}."
             )
         return ordered[:maximum]
-    except (ClientError, json.JSONDecodeError, TypeError, ValueError) as exc:
+    except (APIError, json.JSONDecodeError, TypeError, ValueError) as exc:
         logger.warning("Gemini reranking failed; using RRF order: %s", exc)
         return candidates[:minimum]
 

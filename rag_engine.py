@@ -11,7 +11,7 @@ import time
 from typing import NoReturn
 
 from google.genai import types
-from google.genai.errors import APIError, ClientError
+from google.genai.errors import APIError, ServerError
 from rich.console import Console
 from rich.markup import escape
 
@@ -30,7 +30,7 @@ console = Console()
 logger = logging.getLogger(__name__)
 
 # Initialize the Gemini Developer API client.
-_client = get_client()
+_client = get_client(retry=True)
 
 # System prompt for the LLM.
 #
@@ -107,12 +107,18 @@ _MAX_CONTEXTUAL_QUERY_CHARACTERS = 1_000
 _MAX_IMAGE_PROMPT_CHARACTERS = 24_000
 
 
-def _quota_guard(exc: ClientError) -> NoReturn:
-    """Translate a Gemini 429 (quota/rate limit) into a RuntimeError, which the
-    API layer maps to a 503. Any other ClientError propagates unchanged."""
+def _quota_guard(exc: APIError) -> NoReturn:
+    """Translate Gemini errors a user can act on into a RuntimeError, which the
+    API layer maps to a 503 with this message: 429 (quota/rate limit) and 5xx
+    (model overloaded, still failing after the client's retries). Any other
+    error propagates unchanged."""
     if exc.code == 429:
         raise RuntimeError(
             "Gemini quota/rate limit reached. Please try again later."
+        ) from exc
+    if isinstance(exc, ServerError):
+        raise RuntimeError(
+            "The AI model is busy right now. Please try again in a minute."
         ) from exc
     raise exc
 
@@ -300,8 +306,8 @@ def ask(question: str, chat_history: list = None, show_sources: bool = True) -> 
         The generated answer string.
 
     Raises:
-        RuntimeError: on a quota/rate limit, or when the model returned no
-            usable text. Other ClientErrors propagate unchanged. Callers must
+        RuntimeError: on a quota/rate limit, an overloaded model (5xx), or when
+            the model returned no usable text. Other APIErrors propagate unchanged. Callers must
             handle these — they are no longer folded into the returned string.
     """
     history = bounded_history(chat_history)
@@ -355,8 +361,8 @@ def ask(question: str, chat_history: list = None, show_sources: bool = True) -> 
                 response_schema=_ANSWER_SCHEMA,
             ),
         )
-    except ClientError as e:
-        _quota_guard(e)                  # 429 → RuntimeError; else re-raised
+    except APIError as e:
+        _quota_guard(e)                  # 429/5xx → RuntimeError; else re-raised
 
     answer, _ = _document_answer(response)
     return answer
@@ -425,8 +431,8 @@ def ask_with_sources(
                 kwargs["owner_id"] = owner_id
             retrieval = retrieve_context(retrieval_query, **kwargs)
             chunks = retrieval["chunks"]
-        except ClientError as e:
-            _quota_guard(e)              # 429 → RuntimeError; else re-raised
+        except APIError as e:
+            _quota_guard(e)              # 429/5xx → RuntimeError; else re-raised
     retrieved_at = time.perf_counter()
 
     if not chunks:
@@ -455,8 +461,8 @@ def ask_with_sources(
                 response_schema=_ANSWER_SCHEMA,
             ),
         )
-    except ClientError as e:
-        _quota_guard(e)                  # 429 → RuntimeError; else re-raised
+    except APIError as e:
+        _quota_guard(e)                  # 429/5xx → RuntimeError; else re-raised
 
     answer, insufficient = _document_answer(response)
     finished = time.perf_counter()
@@ -565,7 +571,7 @@ def search_web(
                 tools=[types.Tool(google_search=types.GoogleSearch())],
             ),
         )
-    except ClientError as exc:
+    except APIError as exc:
         _quota_guard(exc)
     answer, sources = _web_answer(response)
     finished = time.perf_counter()
@@ -626,7 +632,7 @@ def generate_image(image_prompt: str) -> dict:
             contents=prompt,
             config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
         )
-    except ClientError as exc:
+    except APIError as exc:
         _quota_guard(exc)
 
     parts = _field(response, "parts", []) or []

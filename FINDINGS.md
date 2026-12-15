@@ -1800,3 +1800,11 @@ demand` (`gemini-3.5-flash-lite`), raised at three call sites: `generate_queries
 (`rag_engine.py:446`). A request between them returned 200, so the failures are intermittent.
 `llm_client.get_client()` sets no retry, so one 503 fails the whole question, and the API turns
 it into a generic 500.
+
+🟢 **Fix (repo-verified):** `get_client(retry=True)` retries 500/502/503/504 inside the SDK
+(4 attempts, ~1/2/4 s), used only by `rag_engine` and `retrieval_pipeline`; the indexer and OCR
+keep their own loops. Query planning and reranking now catch `APIError` (was `ClientError`, 4xx
+only), so a 503 falls back to the original query / RRF order. A 5xx on the final answer becomes
+HTTP 503 "The AI model is busy right now. Please try again in a minute." (the frontend shows the
+API's `detail`). `tests/test_gemini_overload.py` 7/7; full suite 212 tests, the same 26 failures
+as without the change.
