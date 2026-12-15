@@ -1715,3 +1715,24 @@ page through `_ocr_page` in 2.5 s.
 
 ⚪ **Quota risk (from the docs, not hit yet):** the free plan allows 500 requests/day per IP, and
 `_verify_text_layer` spends 3 OCR calls on every PDF, so a large scanned book can exhaust a day.
+
+## 65. Memory on the 2 GB AWS VM (t4g.small), first measurement (2026-12-15)
+
+🟢 **Measured on the VM** (`ec2-user@52.62.221.119`, read-only `free -m` + `docker stats`),
+stack up for 2 minutes, no user traffic:
+
+- Amazon Linux 2023, **aarch64** (Graviton), 2 vCPU. Usable RAM is **1,840 MB**, not 2,048.
+- A 2 GB swap file already exists (unused). `free`: 1,000 MB used, **699 MB available**.
+
+| Container | RAM |
+|---|---|
+| backend (uvicorn) | **765 MiB** |
+| frontend (node + `npm run start` wrapper) | 135 MiB |
+| caddy | 19 MiB |
+| redis | 11 MiB |
+
+The backend is ~275 MiB above the estimate (~200 MB imports + ~290 MB HNSW index for 23,623 ×
+3,072-dim vectors). ⚪ Unknown yet: whether the index was loaded before the snapshot (Chroma may
+load it on the first query), so the number may grow after the first `/ask`.
+
+Doc mismatch: `deploy/README.md` assumes an Ubuntu VM and user `ubuntu`; this VM needs `ec2-user`.
