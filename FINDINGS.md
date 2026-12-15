@@ -1787,3 +1787,6 @@ depend entirely on the paid fallbacks (`YOUTUBE_TRANSCRIPT_AI_API_KEY`, `SERPAPI
 not built). The keys do reach the container. Called directly from the container, both services
 work: youtube-transcript.ai HTTP 200 (9 requests left today), SerpApi HTTP 200 with 467 segments.
 Fix: rebuild the backend image. Neither fallback can list playlists or channels.
+**Done 2026-12-15:** backend image rebuilt from `b054558` and only the backend recreated
+(`up -d --no-deps`); healthy, fallback code present (4 matches), site HTTP 200. Frontend is still
+the October image. ⚪ Not yet tested: a real YouTube ingest through the app.
