@@ -1819,10 +1819,16 @@ batch counts as one request**. So batching saves round trips but not quota here.
 This is a different backend from §10 (Vertex, ~100K tokens/min); §10's numbers no longer describe
 the app, which now uses only `GEMINI_API_KEY`.
 
-🟡 **Unverified:** a community forum post lists the free tier for `gemini-embedding-001` as
-100 RPM / 30K TPM / **1,000 RPD**. The AI Studio rate-limit page is the authority; not yet checked.
-If the daily cap is real, any job embedding more than ~1,000 texts per day cannot finish, and the
-quota is per Google project, so a long local job can starve the deployed app's query embeddings.
+🟢 **Daily cap confirmed by a second 429 the same day:** same metric name, `limit: 1000`,
+description "Embed content requests per day limit exceeded on Free Tier", retry hint 18h6m (the
+reset is midnight Pacific). So any job embedding more than ~1,000 texts per day cannot finish, and
+the quota is per Google project, so a long local job can starve the deployed app's query embeddings.
+
+🟢 **Bug: `indexer._is_daily_quota` misses this cap.** It looks for `per_day`/`daily` in the
+*metric name*, but the free tier uses one name, `embed_content_free_tier_requests`, for both the
+per-minute and the per-day limit; only the *description* says "per day". So the fail-fast never
+fires, and `_embed_batch` obeys the server hint instead: it slept 65,179 s (18 h) in place. An
+upload that hits the daily cap in the app would hang the same way rather than fail.
 
 🟢 **Work-loss bug in the sweep:** `embed()` saved its cache only after a whole chunk size finished,
 so a throttled or capped run discarded every batch it had already paid for (same pattern as §10).
