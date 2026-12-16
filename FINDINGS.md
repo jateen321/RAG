@@ -1808,3 +1808,21 @@ only), so a 503 falls back to the original query / RRF order. A 5xx on the final
 HTTP 503 "The AI model is busy right now. Please try again in a minute." (the frontend shows the
 API's `detail`). `tests/test_gemini_overload.py` 7/7; full suite 212 tests, the same 26 failures
 as without the change.
+
+## 68. Free-tier embedding quota counts each batched text as one request (2026-12-16)
+
+🟢 **From the 429 payload** (chunk-size sweep, `experiments/chunk_size/sweep.py`): the limit hit
+was `generativelanguage.googleapis.com/embed_content_free_tier_requests`, **limit 100 per minute**,
+Gemini Developer API free tier. The run sent 30 questions in one call, then 50-chunk batches, and was
+throttled within the first minute: two or three calls cannot reach 100 unless **every text in a
+batch counts as one request**. So batching saves round trips but not quota here.
+This is a different backend from §10 (Vertex, ~100K tokens/min); §10's numbers no longer describe
+the app, which now uses only `GEMINI_API_KEY`.
+
+🟡 **Unverified:** a community forum post lists the free tier for `gemini-embedding-001` as
+100 RPM / 30K TPM / **1,000 RPD**. The AI Studio rate-limit page is the authority; not yet checked.
+If the daily cap is real, any job embedding more than ~1,000 texts per day cannot finish, and the
+quota is per Google project, so a long local job can starve the deployed app's query embeddings.
+
+🟢 **Work-loss bug in the sweep:** `embed()` saved its cache only after a whole chunk size finished,
+so a throttled or capped run discarded every batch it had already paid for (same pattern as §10).
