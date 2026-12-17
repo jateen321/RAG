@@ -334,11 +334,17 @@ def health(
     """Report liveness and the library visible to this request.
 
     Guests see the whole shared library; signed-in users also see their own
-    uploads.
+    uploads. ``deletable`` marks the entries DELETE /documents/{source} would
+    accept from this caller; owner IDs themselves are never returned.
     """
     from indexer import get_stats
 
-    return {"status": "ok", **get_stats(owner_id=_readable_owner_ids(user))}
+    stats = get_stats(owner_id=_readable_owner_ids(user))
+    writable = _corpus_owner_id(user) if user is not None else None
+    for document in stats.get("documents", []):
+        owners = document.pop("owner_ids", [])
+        document["deletable"] = writable is not None and writable in owners
+    return {"status": "ok", **stats}
 
 
 def _resolve_readable_document(
@@ -370,6 +376,62 @@ def open_document(
         ".md": "text/markdown; charset=utf-8",
     }
     return FileResponse(document_path, media_type=media_types[document_path.suffix.lower()])
+
+
+def _remove_private_upload(source_name: str, owner_id: str) -> bool:
+    """Delete a private upload's file once no indexed document still uses it.
+
+    Several indexed names can resolve to one file (``X`` and ``data/X`` both
+    map to ``X`` under the owner's root), so the file stays while any document
+    left in this corpus resolves to the same path.
+    """
+    from indexer import get_stats
+
+    root = _tenant_data_root(owner_id)
+    if root == Path(DATA_DIR).resolve():
+        return False  # no per-user folder (Firebase not configured): data/ is shared
+    try:
+        path = _resolve_data_document(source_name, owner_id)
+    except ValueError:
+        return False  # not a file-backed source (e.g. YouTube) or already gone
+    for document in get_stats(owner_id=owner_id).get("documents", []):
+        try:
+            if _resolve_data_document(document["source"], owner_id) == path:
+                return False
+        except ValueError:
+            continue
+    path.unlink(missing_ok=True)
+    return True
+
+
+@app.delete("/documents/{source_name:path}")
+@_rate_limited(rates=("ingest",), concurrency=("ingest",))
+async def delete_document(
+    source_name: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    """Remove one source from the caller's own corpus.
+
+    The scope is exactly one owner, never None (unfiltered; see owner_scope):
+    an administrator removes from the shared library, anyone else only from
+    their own uploads, so another corpus's document is simply not found (404).
+    Runs inside the API process on purpose: a second process deleting from the
+    same Chroma store would leave this process serving a stale vector index.
+
+    Shared-library files on disk are never deleted, because one file can back
+    two indexed names; a private upload's file is removed once unused.
+    """
+    from indexer import remove_document
+
+    owner_id = _corpus_owner_id(user)
+    removed = await run_in_threadpool(remove_document, source_name, owner_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    file_removed = (
+        owner_id != SHARED_CORPUS_OWNER_ID
+        and await run_in_threadpool(_remove_private_upload, source_name, owner_id)
+    )
+    return {"source": source_name, "chunks_removed": removed, "file_removed": file_removed}
 
 
 @app.get("/passages/resolve-legacy")

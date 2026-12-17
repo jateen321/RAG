@@ -62,6 +62,9 @@ type DocumentInfo = {
   pages?: number;
   source_type?: string;
   source_url?: string;
+  // Set by the API: true when DELETE /documents/{source} would accept it from
+  // this caller (an admin's shared library, or the user's own uploads).
+  deletable?: boolean;
 };
 
 type HealthResponse = {
@@ -290,6 +293,7 @@ export default function ChatWorkspace() {
   const [conversationHistory, setConversationHistory] = useState<ConversationSummary[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [loadingConversation, setLoadingConversation] = useState(false);
+  const [deletingSource, setDeletingSource] = useState<string | null>(null);
   const [activeSources, setActiveSources] = useState<Source[]>([]);
   const [passageViewer, setPassageViewer] = useState<PassageViewer | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -641,6 +645,24 @@ export default function ChatWorkspace() {
       await refreshConversationHistory();
     } catch (error) {
       setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Could not delete the conversation.' });
+    }
+  }
+
+  async function removeDocument(source: string) {
+    const warning = isAdmin
+      ? `Remove “${source}” from the shared library? Every user loses it from search and answers. The file itself is kept.`
+      : `Delete “${source}” from your library? This cannot be undone.`;
+    if (!window.confirm(warning)) return;
+    setDeletingSource(source);
+    try {
+      const encodedPath = source.split('/').map(encodeURIComponent).join('/');
+      const result = await requestJson<{ chunks_removed: number }>(`/documents/${encodedPath}`, { method: 'DELETE' });
+      setNotice({ tone: 'success', text: `Removed “${source}” (${result.chunks_removed} passages).` });
+      await refreshHealth();
+    } catch (error) {
+      setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Could not delete the document.' });
+    } finally {
+      setDeletingSource(null);
     }
   }
 
@@ -1012,13 +1034,33 @@ export default function ChatWorkspace() {
               </span>
             </>;
 
-            return href ? (
-              <a className="document-card" href={href} key={document.source} title={`Open ${document.source}`} target="_blank" rel="noopener noreferrer">
+            const card = href ? (
+              <a className="document-card" href={href} title={`Open ${document.source}`} target="_blank" rel="noopener noreferrer">
                 {content}
               </a>
             ) : (
-              <div className="document-card" key={document.source} title={`${document.source} cannot be opened because its source URL is unavailable.`}>
+              <div className="document-card" title={`${document.source} cannot be opened because its source URL is unavailable.`}>
                 {content}
+              </div>
+            );
+
+            // The delete button sits beside the card, not inside it: a button
+            // nested in a link is invalid HTML and confuses screen readers.
+            return (
+              <div className="document-row" key={document.source}>
+                {card}
+                {document.deletable && (
+                  <button
+                    className="document-delete"
+                    type="button"
+                    onClick={() => void removeDocument(document.source)}
+                    disabled={deletingSource !== null}
+                    aria-label={`Delete ${document.source}`}
+                    title={isAdmin ? 'Remove from the shared library' : 'Delete from your library'}
+                  >
+                    {deletingSource === document.source ? '…' : '×'}
+                  </button>
+                )}
               </div>
             );
           })}

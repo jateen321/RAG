@@ -24,7 +24,7 @@ from config import (
 )
 from embedding_client import get_embedding_client
 from chroma_lock import LockedCollection, chroma_db_lock, validate_chroma_store
-from owner_scope import OwnerScope, owner_allowed
+from owner_scope import OwnerScope, owner_allowed, owner_where
 
 console = Console()
 
@@ -856,12 +856,19 @@ def remove_document(source_name: str, owner_id: str | None = None) -> int:
     if not doc_id:
         return 0
 
+    # Filter the delete by owner too, not just by the id found in scope: a
+    # legacy unscoped document_id could otherwise match another corpus's chunks.
+    where: dict = {"document_id": doc_id}
+    owner_clause = owner_where(owner_id)
+    if owner_clause is not None:
+        where = {"$and": [where, owner_clause]}
+
     # Count first: delete(where=...) doesn't report how much it removed.
-    matching = collection.get(where={"document_id": doc_id}, include=[])["ids"]
+    matching = collection.get(where=where, include=[])["ids"]
     if not matching:
         return 0
 
-    collection.delete(where={"document_id": doc_id})
+    collection.delete(where=where)
     return len(matching)
 
 
@@ -1027,9 +1034,11 @@ def get_stats(owner_id: OwnerScope = None) -> dict:
         methods_by_source: dict[str, dict[str, int]] = {}
         types_by_source: dict[str, str] = {}
         urls_by_source: dict[str, str] = {}
+        owners_by_source: dict[str, set] = {}
         for md in metadatas:
             md = md or {}
             source = md.get("source_name", "unknown")
+            owners_by_source.setdefault(source, set()).add(md.get("owner_id"))
             types_by_source[source] = md.get("source_type", "unknown")
             if md.get("source_url"):
                 urls_by_source[source] = md["source_url"]
@@ -1055,6 +1064,9 @@ def get_stats(owner_id: OwnerScope = None) -> dict:
                 "methods": methods_by_source.get(source, {}),
                 "source_type": types_by_source.get(source, "unknown"),
                 "source_url": urls_by_source.get(source),
+                # Internal: lets the API decide who may delete this entry. The
+                # API strips it before responding so owner UIDs never leave it.
+                "owner_ids": sorted(o for o in owners_by_source[source] if o),
             })
 
         return {

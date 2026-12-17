@@ -2099,3 +2099,38 @@ tried and touches document identity (§20, stored citations).
 
 ⚪ **Nothing deleted yet.** Each duplicate takes top-k slots from other evidence (§22). That matters
 most for multi-passage questions, which need several distinct chunks in the top 5.
+
+## 74. Deleting a document must happen inside the API process; one file can back two names (2026-12-17)
+
+🟢 **Why an endpoint, not a script.** A script deleting from `chroma_db` would wait on the shared
+file lock (`chroma_lock.LockedCollection`), but the running API keeps its *own in-memory* vector
+index; it would keep serving deleted chunks, and its next write (an import) could persist that
+stale state, the multi-process pattern behind §52. `DELETE /documents/{source}` runs the delete in
+the API's own client.
+
+🟢 **Scope: exactly one owner, never `None`.** The route uses `_corpus_owner_id(user)`: an admin
+deletes from the shared library, anyone else only from their own uploads. Asking for a shared book
+as an ordinary user is a plain 404, so the route does not even confirm the book exists. Guests: 401.
+`/health` now marks each document `deletable` for the caller and strips the internal `owner_ids`.
+
+🔴→🟢 **`remove_document` deleted by `document_id` alone.** It *found* the id within the owner's
+scope, then deleted every chunk with that id regardless of owner. Unscoped legacy ids make a
+cross-corpus match possible. The delete now filters on `document_id` **and** `owner_id`; the
+unscoped CLI call (`app.py`) is unchanged.
+
+🟢 **Files: never for the shared library.** `resolve_data_document` strips a leading `data/`, so
+`027. Bhagya….pdf` and `data/027. Bhagya….pdf` resolve to the *same* file. Deleting the file
+with the first (duplicate) entry would have broken citations for the copy being kept (§73). A
+private upload's file is removed only when no remaining document of that user resolves to it, and
+never when there are no per-user folders (Firebase unset → `data/` itself is shared).
+
+🟢 **Verified:** 12 new tests (`tests/test_document_delete.py`); full suite 244 run, only the 5
+failures already recorded in §68. On the live dev server as a guest: 69 documents, 0 `deletable`,
+no `owner_ids` in `/health`, `DELETE` → 401, and the library shows 69 rows and 0 delete buttons.
+⚪ *Not yet seen:* the admin view (needs a real sign-in) and an actual deletion.
+
+🔴 **Editing backend files restarts the dev server's worker** (uvicorn `--reload`, the §62
+mechanism for `.env`). Three edits in this change restarted it, which stops any import running in
+it. The YouTube import begun earlier had written nothing yet (23,623 chunks before and after).
+⚪ `npx eslint` crashes inside `eslint-plugin-react` (`getFilename is not a function`) on untouched
+files too: a plugin/ESLint version mismatch that predates this change. `tsc --noEmit` passes.

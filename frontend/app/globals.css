@@ -181,6 +181,13 @@ button { color: inherit; }
 .document-card { align-items: center; }
 div.document-card { cursor: default; }
 div.document-card:hover { border-color: transparent; background: transparent; }
+.document-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.document-delete { width: 26px; height: 26px; border: 0; border-radius: 7px; color: var(--muted); background: transparent; font-size: 15px; cursor: pointer; opacity: 0; }
+.document-row:hover .document-delete, .document-row:focus-within .document-delete { opacity: 1; }
+.document-delete:hover { color: #9a3f2e; background: #f4dcd3; }
+.document-delete:disabled { cursor: wait; }
+/* Touch screens have no hover, so the button must stay visible there. */
+@media (hover: none) { .document-delete { opacity: 1; } }
 .library-loading { display: grid; gap: 8px; padding: 12px 8px; }
 .library-loading span { display: block; height: 8px; border-radius: 8px; background: linear-gradient(90deg, #e5e1d8 25%, #f5f2eb 50%, #e5e1d8 75%); background-size: 200% 100%; animation: shimmer 1.3s infinite; }
 .library-loading span:nth-child(2) { width: 82%; }
