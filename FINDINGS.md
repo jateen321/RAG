@@ -1878,3 +1878,12 @@ inside `eslint-plugin-react` under ESLint 10 (`getFilename is not a function`) o
 
 🟢 **Local data gap:** `CIL.pdf` (and possibly others) is indexed but absent from local `data/`, so
 its source link returns 404 — the case S3-as-source-of-truth is meant to remove.
+
+🟢 **Cross-user file leak caught in review, fixed in the follow-up commit:** opening `/documents` to
+guests exposed an old fallback. A shared-library lookup that misses retries against all of `data/`,
+so `GET /documents/users/<sha256(uid)>/notes.txt` (with or without a `data/` prefix) returned another
+user's private upload to guests and other users (test: all four requests 200). It was harmless on
+`main` only because `/documents` required sign-in. Fix: a file under `data/users/` is returned only
+when it lies inside the folder of the owner being looked up. The first attempt checked whether the
+*lookup root* was under `users/`, which failed because the shared library's own folder is also
+`data/users/<sha256("__shared_corpus__")>` when Firebase is on.

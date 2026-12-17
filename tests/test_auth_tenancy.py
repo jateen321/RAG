@@ -303,6 +303,31 @@ class FirebaseAuthenticationTests(unittest.TestCase):
         self.assertEqual(other_response.status_code, 404)
         self.assertEqual(guest_response.status_code, 404)
 
+    def test_private_upload_cannot_be_reached_through_the_shared_library_path(self):
+        owner = auth.AuthenticatedUser(uid="ordinary-user", is_admin=False)
+        other = auth.AuthenticatedUser(uid="other-user", is_admin=False)
+        with tempfile.TemporaryDirectory() as data_dir, patch.object(
+            api, "DATA_DIR", data_dir
+        ), patch.object(api, "FIREBASE_PROJECT_ID", "test-project"):
+            private = api._tenant_data_root(owner.uid) / "notes.txt"
+            private.parent.mkdir(parents=True, exist_ok=True)
+            private.write_text("private notes", encoding="utf-8")
+            relative = private.relative_to(Path(data_dir).resolve()).as_posix()
+
+            statuses = {}
+            for label, reader in (("guest", None), ("other", other)):
+                api.app.dependency_overrides.clear()
+                if reader is not None:
+                    api.app.dependency_overrides[auth.get_optional_user] = (
+                        lambda reader=reader: reader
+                    )
+                client = TestClient(api.app)
+                for path in (relative, f"data/{relative}"):
+                    statuses[(label, path)] = client.get(f"/documents/{path}").status_code
+
+        self.assertTrue(relative.startswith("users/"))
+        self.assertEqual(set(statuses.values()), {404}, statuses)
+
     def test_signed_in_user_also_opens_shared_documents(self):
         user = auth.AuthenticatedUser(uid="ordinary-user", is_admin=False)
         api.app.dependency_overrides[auth.get_optional_user] = lambda: user
