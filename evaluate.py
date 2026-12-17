@@ -138,11 +138,16 @@ def evaluate(
     top_k: int,
     generate: bool = False,
     retrieval_mode: str = "direct",
+    pace_s: float = 0.0,
 ) -> dict:
     rows = []
     total_latency = 0.0
 
-    for item in dataset:
+    for index, item in enumerate(dataset):
+        # Query embedding has no retry, and the free tier allows 100 embed
+        # requests per minute (FINDINGS §68). Pacing keeps a full run under it.
+        if pace_s and index:
+            time.sleep(pace_s)
         sources = _expected_sources(item)
         unanswerable = item.get("category") == "unanswerable"
 
@@ -301,6 +306,12 @@ def main() -> None:
         action="store_true",
         help="Also generate answers and score citations, keywords and refusals.",
     )
+    parser.add_argument(
+        "--pace",
+        type=float,
+        default=0.0,
+        help="Seconds to wait between questions, to stay under per-minute API quotas.",
+    )
     args = parser.parse_args()
 
     report = evaluate(
@@ -308,6 +319,7 @@ def main() -> None:
         args.top_k,
         args.generate,
         retrieval_mode=args.retrieval_mode,
+        pace_s=args.pace,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", encoding="utf-8") as handle:
