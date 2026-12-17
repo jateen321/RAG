@@ -280,7 +280,12 @@ def _quota_info(exc: Exception) -> dict:
     tokens-per-minute limit (where batch size changes nothing at all), and it
     also distinguishes a per-minute window from a per-day one.
     """
-    info = {"metric": None, "retry_after": None, "raw": None}
+    # ``text`` collects every human-readable string that can say WHICH window
+    # was hit: the error message, each violation's description, its quotaId.
+    # The metric name alone cannot: the free tier uses one name,
+    # ``embed_content_free_tier_requests``, for its per-minute AND per-day caps,
+    # and only the wording ("... per day limit exceeded ...") tells them apart.
+    info = {"metric": None, "retry_after": None, "raw": None, "text": [str(exc)]}
     details = getattr(exc, "details", None)
     if not isinstance(details, dict):
         return info
@@ -288,6 +293,8 @@ def _quota_info(exc: Exception) -> dict:
     error = details.get("error", details)
     if not isinstance(error, dict):
         return info
+    if error.get("message"):
+        info["text"].append(str(error["message"]))
     for item in error.get("details") or []:
         if not isinstance(item, dict):
             continue
@@ -300,20 +307,39 @@ def _quota_info(exc: Exception) -> dict:
                         or violation.get("quotaId")
                         or info["metric"]
                     )
+                    for key in ("quotaId", "description"):
+                        if violation.get(key):
+                            info["text"].append(str(violation[key]))
         elif "RetryInfo" in kind:
             info["retry_after"] = _parse_retry_delay(item.get("retryDelay"))
     return info
 
 
-def _is_daily_quota(metric: str | None) -> bool:
+_DAILY_MARKERS = ("per day", "per_day", "perday", "per-day", "daily")
+
+# A per-minute window never needs more than about a minute's wait, so a server
+# hint far beyond that means a long (daily) window even when the wording is one
+# we have never seen. And no single sleep may exceed _MAX_RETRY_SLEEP_S: on
+# 2026-12-16 the indexer slept 65,179 s (18 h) on a hint, hanging the caller.
+_LONG_WINDOW_HINT_S = 300
+_MAX_RETRY_SLEEP_S = 120
+
+
+def _is_daily_quota(info: dict) -> bool:
     """True for a per-DAY allowance, which no backoff window will outlast.
 
     Retrying a daily quota burns 10+20+40+80 = 150s per batch before failing
     anyway, then repeats that on every remaining file. Fail fast instead.
+
+    Checks the metric name, the payload's own wording (message, violation
+    description, quotaId — see ``_quota_info``), and finally the server's
+    retry hint: one longer than a few minutes cannot be a per-minute window.
     """
-    return bool(metric) and any(
-        marker in metric.lower() for marker in ("per_day", "perday", "per-day", "daily")
-    )
+    texts = [info.get("metric") or "", *info.get("text", [])]
+    if any(marker in t.lower() for t in texts for marker in _DAILY_MARKERS):
+        return True
+    hint = info.get("retry_after")
+    return hint is not None and hint > _LONG_WINDOW_HINT_S
 
 
 _quota_reported = False        # dump the full 429 payload once per process
@@ -362,9 +388,11 @@ def _embed_batch(batch: list[str]) -> list[list[float]]:
                         f"{json.dumps(info['raw'], ensure_ascii=False)[:800]}[/dim]"
                     )
 
-            if _is_daily_quota(info["metric"]):
+            if _is_daily_quota(info):
+                hint = info["retry_after"]
                 raise RuntimeError(
-                    f"Daily embedding quota exhausted ({info['metric']}). Retrying "
+                    f"Daily embedding quota exhausted ({info['metric'] or 'metric not reported'}"
+                    f"{f'; server says retry in {hint:g}s' if hint else ''}). Retrying "
                     f"cannot help before the daily window resets — nothing was "
                     f"written for this document. Rerun tomorrow, or raise the quota."
                 ) from exc
@@ -377,11 +405,14 @@ def _embed_batch(batch: list[str]) -> list[list[float]]:
                     f"per-minute quota has recovered."
                 ) from exc
 
-            wait = info["retry_after"] or delay
+            wanted = info["retry_after"] or delay
+            wait = min(wanted, _MAX_RETRY_SLEEP_S)
+            source = " (server hint)" if info["retry_after"] else ""
+            if wait < wanted:
+                source += f" (capped from {wanted:g}s)"
             console.print(
                 f"[yellow]⏳ Rate limited (attempt {attempt}/"
-                f"{EMBED_MAX_ATTEMPTS}) — waiting {wait:g}s"
-                f"{' (server hint)' if info['retry_after'] else ''}"
+                f"{EMBED_MAX_ATTEMPTS}) — waiting {wait:g}s{source}"
                 f"; pace now {_pace_delay:g}s[/yellow]"
             )
             time.sleep(wait)

@@ -1830,6 +1830,17 @@ per-minute and the per-day limit; only the *description* says "per day". So the 
 fires, and `_embed_batch` obeys the server hint instead: it slept 65,179 s (18 h) in place. An
 upload that hits the daily cap in the app would hang the same way rather than fail.
 
+🟢 **Fixed (2026-12-17).** `_quota_info` now also collects the payload's wording (`str(exc)`, the
+error message, each violation's `quotaId` and `description`) into `info["text"]`, and
+`_is_daily_quota(info)` checks it for "per day" as well as the metric name. Two safety nets cover
+wording Google may change later. A retry hint over 300 s also counts as a long window and fails fast
+(per-minute hints were 16 s). No single retry sleep can exceed 120 s (`_MAX_RETRY_SLEEP_S`).
+`tests/test_embed_quota.py` builds fake 429s from the real per-minute and per-day wording. With the
+old code, the daily test did fail: it slept 65,179 s on every attempt and ended with the misleading
+"per-minute quota has recovered" message. The full suite shows 5 other failures in
+`test_conversation_memory` and `test_source_navigation`. The old code fails the same 5, so they are
+unrelated and were already there.
+
 🟢 **Work-loss bug in the sweep:** `embed()` saved its cache only after a whole chunk size finished,
 so a throttled or capped run discarded every batch it had already paid for (same pattern as §10).
 
