@@ -2030,3 +2030,36 @@ check `Required-by` first.
 
 ⚪ Sizes are uncompressed on-disk sizes; the registry/pull size is typically about a third.
 The two images hold ~3 GB on a disk that was at 100% when measured.
+
+## 72. Legacy-font Hindi passed the page router because Python calls its glyphs "letters" (2026-12-17)
+
+🟢 **Root cause of §71's unreadable Chanakya Niti.** `text_quality.page_metrics` counts a character as
+`junk` only if it is *not* `isalnum()`. The glyphs a non-Unicode Hindi font leaks (`ȱ`, `Ē`, `µ`, `³`)
+are letters or digits to Python, and not ASCII, so they were counted as neither `junk` nor `latin`.
+Page 88 measured `deva 80.6, latin 0.0, junk 1.2`: a "clean Hindi page". `choose_method` sent
+**369 of 379** pages to `direct`. The whole-document OCR spot check (`_verify_text_layer`, §6) is
+not a backstop here: it only re-checks pages the router already trusts, against a 0.4 threshold.
+
+🟢 **Fix: a new `alien` metric**, the share of letters/digits that are neither ASCII nor Devanagari,
+required `< 3%` on the Hindi branch only. Calibrated on every PDF's Hindi `direct` pages before
+choosing the number: Manusmriti (the only other born-digital Hindi PDF) is **0.0%** on all 505 pages;
+Chanakya Niti is **12.5% minimum, 20.5% median**. Every other PDF is scanned and never reaches this
+branch. English pages are not judged by it, because accented transliteration (`S'ráddha`,
+`Bráhmaṇás`, Dharma Sastra) is legitimate. After the fix: Chanakya Niti **379 / 379 → `ocr`**.
+`tests/test_text_quality.py` pins all three cases with real corpus text.
+
+🔴 **Not yet re-indexed.** The 995 bad chunks are still in Chroma; the fix only affects the next
+extraction. Re-indexing costs about 379 OCR.space pages plus about 1,000 embeddings, which is the
+whole free-tier daily embedding cap (§68), shared with any YouTube import running the same day.
+
+🔴 **Manusmriti is still undetected, by design of this check.** Its mis-mapping stays inside the
+Devanagari block (`तििाह` for `विवाह`), so `alien` is 0.0 and 505 pages stay `direct`. The OCR spot
+check scored it 0.857 in August (§6) against a 0.4 threshold, so partial corruption passes that too.
+⚪ No automatic detector is proposed: the gap between "clean" and "partly mis-mapped" Hindi is too
+narrow to tune from one book. A per-document "force OCR" override is the honest fix.
+
+⚪ **Duplicate documents still take up retrieval slots** (same content under two names): Gita
+(`SRIMAD-BHAGAVAD-GITA.pdf` 857 chunks vs `data/…` 240: *different* counts, so not a clean
+duplicate; unexplained), Bhagya Likhne Ki Kalam 81+79, CIL 64+64, bhagya-bada-ya-karm 30+30, and two
+YouTube videos indexed under two titles (`nHW0G6y1Wyg` 16+16, `JSUsGatxlWg` 41+41). Removing a copy
+costs no quota, but the eval's `expected_sources` lists both names, so it must be edited in step.
