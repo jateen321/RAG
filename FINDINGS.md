@@ -1999,3 +1999,34 @@ that predate this change. Not fixed here.
 stems (Upanishad, Manusmriti, Karna/Shalya Parva, Chanakya, Chetan Bhagat, …) in `check_leakage.py`.
 ⚪ **Not yet run:** `evaluate.py` on the new questions. Each question costs one embedding request
 against the free-tier daily cap (§68); a 14-question subset run is the cheap first measurement.
+
+## 72. Docker images: frontend 1.64 GB ships its dev toolchain; backend carries chromadb's Kubernetes client (2026-12-17)
+
+Measured on the local `gyaan-sarthi-*:latest` images (built ~2 months earlier) with
+`docker history` (size per layer), then `du` and `pip show` inside each image.
+
+🟢 **Frontend 1.64 GB, of which the built site is ~4 MB.** `frontend/Dockerfile`'s runtime stage
+runs `COPY --from=build /app ./`, so the 1.11 GB layer carries the whole build stage:
+`node_modules` 1,051 MB vs `dist/` 4 MB. Largest: `@cloudflare` 249 MB (Wrangler/workerd, a local
+dev tool), `next` + `@next` 410 MB, plus `typescript`, `vite`, `esbuild`, `rolldown`. There is no
+`frontend/.dockerignore`, so `COPY . .` also sends local files into the build context.
+⚪ *Expected:* copying only `dist/` into a static-server runtime stage gives ~20–60 MB.
+⚪ *Unverified:* whether `next` is needed at runtime at all; the build output is Vite's `dist/`.
+
+🟢 **Backend 1.33 GB:** `pip install` layer 732 MB, Tesseract + hin/san/eng packs 120 MB,
+`python:3.12-slim` base ~160 MB. Largest packages: `kubernetes` 119 MB, `pymupdf` 114 MB,
+`onnxruntime` 59 MB, `chromadb_rust_bindings` 52 MB, `numpy` + libs 68 MB, `yt_dlp` 25 MB.
+
+🟢 **`kubernetes` is a transitive dependency we never use.** It is not in `requirements.txt`;
+`pip show` reports `Required-by: chromadb`. The one `chromadb` package serves both embedded mode
+(our `PersistentClient`) and the clustered server deployed on Kubernetes, so pip installs the
+cluster client too. ⚪ *Hypothesis:* `pip uninstall -y kubernetes` after install saves ~119 MB
+without breaking embedded Chroma; needs a rebuild plus a real query to confirm.
+
+🟢 **`onnxruntime` must stay.** An initial guess said it was unused (Chroma's default local
+embedder, while we embed with Gemini), but `pip show` reports `Required-by: chromadb, pymupdf`:
+PyMuPDF depends on it too. Lesson: "our code never imports it" is not "safe to remove";
+check `Required-by` first.
+
+⚪ Sizes are uncompressed on-disk sizes; the registry/pull size is typically about a third.
+The two images hold ~3 GB on a disk that was at 100% when measured.

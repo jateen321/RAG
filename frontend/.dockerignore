@@ -1,0 +1,15 @@
+# Rebuilt inside the image by `npm ci` / `npm run build`.
+node_modules
+dist
+.next
+.vinext
+.wrangler
+tsconfig.tsbuildinfo
+
+# Local config must not be baked into the image. Compose passes the
+# NEXT_PUBLIC_* values as build args instead.
+.env*
+!.env.example
+
+.DS_Store
+.git
