@@ -39,7 +39,10 @@ ABSENCE_TERMS = {
     "unans-08-en": ["penicillin", "पेनिसिलिन"],
     "unans-09-hi": ["क्वांटम", "quantum"],
     "unans-10-en": ["vaccine", "टीकाकरण"],
-    "unans-11-hi": ["चैटजीपीटी", "chatgpt", "openai"],
+    # The answer (the maker), not the topic: since 2026-12-17 "Why the Internet
+    # is Dying" names चैटजीपीटी twice but never its maker. "open ai" is not a
+    # usable term: it matches "open air" in essence-of-hinduism.pdf.
+    "unans-11-hi": ["openai", "ओपनएआई", "ओपन एआई"],
     "unans-12-en": ["insulin", "इंसुलिन"],
     "unans-13-hi": ["ब्लॉकचेन", "blockchain"],
     "unans-14-en": ["मौसम पूर्वानुमान", "imd forecast"],
@@ -54,6 +57,10 @@ ABSENCE_TERMS = {
     "unans-19-hi": ["net profit", "शुद्ध लाभ"],
     "unans-20-en": ["calories in milk", "दूध में कैलोरी", "glass of milk"],
     "unans-21-hi": ["carbon dating", "कार्बन डेटिंग", "radiocarbon"],
+    # Batch 5. "AI"/"एआई" alone are NOT absent (33 chunks), and "योजना" would
+    # hit the Upanishad publisher (Yug Nirman Yojana), so terms are specific.
+    "unans-22-hi": ["IndiaAI", "AI mission", "एआई मिशन", "reskilling", "रीस्किलिंग"],
+    "unans-23-en": ["export revenue", "एक्सपोर्ट रेवेन्यू", "निर्यात आय"],
 }
 
 

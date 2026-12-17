@@ -1903,5 +1903,122 @@
     "proximity": "adjacent",
     "note": "No answer exists in the corpus. A correct response DECLINES. Absence terms scanned before adding. Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. Near the Mahabharata texts.",
     "difficulty": "n/a"
+  },
+  {
+    "id": "yt-23-en",
+    "language": "en",
+    "category": "interpretive",
+    "question": "Why is AI-generated content said to be making the internet worse for real users?",
+    "expected_sources": [
+      "YouTube: Why the Internet is Dying. [ZBsPgoH5ImM]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "experience"
+    ],
+    "evidence": "प्रॉब्लम अब फेक इंफॉर्मेशन की नहीं रह गई है। प्रॉब्लम है एक फेक एक्सपीरियंस",
+    "match": "source",
+    "note": "Question-first batch 5 (2026-12-17): question written from the video title before searching the index; evidence found afterwards. YouTube chunks carry no page, so scored on source match.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-24-en",
+    "language": "en",
+    "category": "factual",
+    "question": "How did the developer find his first foreign client for a software contract?",
+    "expected_sources": [
+      "YouTube: How He Makes ₹4–5L/Month From One International Software Contract [K9xs2gF5Rgs]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "referral",
+      "Discord"
+    ],
+    "evidence": "So all of my clients have been brought in through referrals",
+    "match": "source",
+    "note": "Question-first batch 5 (2026-12-17): question written from the video title before searching the index; evidence found afterwards. YouTube chunks carry no page, so scored on source match.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-25-hi",
+    "language": "hi",
+    "category": "factual",
+    "question": "विदेशी क्लाइंट के साथ काम करते समय पेमेंट किस तरीके से ली जाती है?",
+    "expected_sources": [
+      "YouTube: How He Makes ₹4–5L/Month From One International Software Contract [K9xs2gF5Rgs]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "Skydo",
+      "Swift"
+    ],
+    "evidence": "My friend introduced me to Skydo that this is payment you can use.",
+    "match": "source",
+    "note": "Question-first batch 5 (2026-12-17): question written from the video title before searching the index; evidence found afterwards. YouTube chunks carry no page, so scored on source match. Cross-lingual: Hindi question, English transcript. Keyword recall misses an answer that writes स्काईडो/स्विफ्ट in Devanagari.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-26-en",
+    "language": "en",
+    "category": "factual",
+    "question": "What happens to the used clothes that Europe sends to Panipat?",
+    "expected_sources": [
+      "YouTube: Why Europe Uses Panipat as DUSTBIN? | upGrad [gRT2tnCni5g]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "yarn",
+      "Kandla"
+    ],
+    "evidence": "उस एक मशीन ने पुराने कपड़ों को फाड़कर उनका नया धागा यान बनाना शुरू कर दिया।",
+    "match": "source",
+    "note": "Question-first batch 5 (2026-12-17): question written from the video title before searching the index; evidence found afterwards. YouTube chunks carry no page, so scored on source match. Cross-lingual: English question, Hindi transcript. Marked easy: names Panipat, which is in the title and the chunks; not reworded after evidence.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "yt-28-en",
+    "language": "en",
+    "category": "factual",
+    "question": "Which income sources does Raj Shamani say most of his money comes from?",
+    "expected_sources": [
+      "YouTube: How I Make Millions: Raj Shamani Reveals His Money Secrets [2W04NuDyRjU]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "sponsorship",
+      "AdSense"
+    ],
+    "evidence": "स्पॉन्सरशिप बड़ा व्यवसाय है, टाइटल स्पॉन्सर।",
+    "match": "source",
+    "note": "Question-first batch 5 (2026-12-17): question written from the video title before searching the index; evidence found afterwards. YouTube chunks carry no page, so scored on source match. Cross-lingual: English question, Hindi transcript. Marked easy: names Raj Shamani; not reworded after evidence.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "unans-22-hi",
+    "language": "hi",
+    "category": "unanswerable",
+    "question": "AI से जाने वाली नौकरियों को बचाने के लिए भारत सरकार ने कौन सी योजना शुरू की है?",
+    "match": "none",
+    "expected_sources": [],
+    "expected_pages": [],
+    "answer_keywords": [],
+    "evidence": "",
+    "proximity": "adjacent",
+    "note": "No answer exists in the corpus. A correct response DECLINES. Absence terms scanned before adding. Question-first batch 5 (2026-12-17). Near 'Will AI Kill India's IT Jobs?' (an Anthropic interview); no chunk mentions AI with any government scheme.",
+    "difficulty": "n/a"
+  },
+  {
+    "id": "unans-23-en",
+    "language": "en",
+    "category": "unanswerable",
+    "question": "What was the annual export revenue of Panipat's recycled-yarn industry in 2015?",
+    "match": "none",
+    "expected_sources": [],
+    "expected_pages": [],
+    "answer_keywords": [],
+    "evidence": "",
+    "proximity": "adjacent",
+    "note": "No answer exists in the corpus. A correct response DECLINES. Absence terms scanned before adding. Question-first batch 5 (2026-12-17). Sharp adjacent trap: the Panipat video gives an annual TURNOVER of ₹1,25,000 crore, with no year and no export split. A hedged answer quoting turnover may not match the refusal patterns.",
+    "difficulty": "n/a"
   }
 ]
