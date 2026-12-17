@@ -14,7 +14,12 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY requirements.txt ./
-RUN pip install --upgrade pip && pip install -r requirements.txt
+# chromadb depends on the Kubernetes client (~119 MB) for its clustered server
+# mode; embedded PersistentClient never imports it. Uninstall in the SAME layer:
+# removing it in a later RUN would only hide the files, not shrink the image.
+# Keep onnxruntime: pymupdf requires it too.
+RUN pip install --upgrade pip && pip install -r requirements.txt \
+    && pip uninstall -y --root-user-action=ignore kubernetes
 COPY . .
 
 EXPOSE 8000
