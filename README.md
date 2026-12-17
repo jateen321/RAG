@@ -243,7 +243,7 @@ it is the authoritative interface when this summary and the code ever disagree.
 |---|---|---|
 | `GET` | `/` | Service info |
 | `GET` | `/health` | Liveness and the single shared corpus statistics |
-| `GET` | `/documents/{source_path}` | Open a source from the single user's library |
+| `GET` | `/documents/{source_path}` | Open a shared source, or one of the signed-in user's own sources |
 | `GET` | `/passages/{chunk_id}` | Fetch a passage from the single shared corpus |
 | `GET` | `/passages/resolve-legacy` | Resolve an older citation in the single shared corpus |
 | `POST` | `/ask` | Ask questions against the single shared corpus; saves conversation history |
@@ -337,12 +337,31 @@ a reverse proxy that routes `/` to the frontend and `/api/*` to FastAPI.
 For the current local-state architecture, the AWS EC2 VM deployment is
 documented in [`deploy/README.md`](deploy/README.md).
 
-### Single-user access
+### Sign-in and data isolation
 
-The app runs as one local user without Firebase or sign-in. All requests share
-the same library, saved conversations, generated images, and ingestion controls.
-Restrict the AWS VM's inbound application ports to your own IP; the application
-does not provide an authentication boundary.
+Sign-in uses Firebase Authentication with Google. The browser exchanges a fresh
+Firebase ID token for an `HttpOnly` session cookie (`POST /auth/session`); the
+API verifies that cookie on every request and takes the user's identity only
+from it, never from the client.
+
+| Who | Library they read | Uploads go to | Saved history |
+|---|---|---|---|
+| Guest (not signed in) | Shared library, with citations | — (cannot upload) | None; answers are not saved |
+| Signed-in user | Shared library **plus** their own uploads | Their private corpus | Their own conversations only |
+| Administrator | Shared library | The shared library | Their own conversations only |
+
+Every Chroma chunk and conversation row carries an `owner_id`. Reads filter on
+the owners a request may see (`owner_scope.py`), so one user's documents,
+citations, and chats never reach another user or a guest. Guests cannot search
+the web, generate images, or continue a conversation.
+
+Administrators carry the Firebase `admin` custom claim, which only the server
+can set: `python grant_admin.py you@example.com --grant`. Set `LEGACY_ADMIN_UID`
+to your own UID to inherit conversations saved before sign-in existed.
+
+Outside Google Cloud the backend needs a Firebase service-account key to mint
+session cookies. Keep it in `secrets/firebase-admin.json` (ignored by git and
+Docker) and point `GOOGLE_APPLICATION_CREDENTIALS` at it.
 
 ### AWS production deployment and CI
 
@@ -440,7 +459,8 @@ Remember that the two servers have different responsibilities: restarting Uvicor
 port 8000 updates the API only; it does not rebuild or restart the frontend on port 3000.
 
 PDF, UTF-8 TXT, and UTF-8 Markdown uploads are limited to 500 MB and saved in
-the single user's data directory.
+the uploader's own data directory (`data/users/<hash of UID>/`), or in the
+shared library for administrators.
 A document already indexed in ChromaDB is rejected; when the file already exists
 in the selected root but is not indexed, that local copy is indexed without being
 overwritten. Set
@@ -676,12 +696,16 @@ in `.env` as shown in `.env.example`:
 | `LLM_MODEL` | `gemini-3.5-flash-lite` | Generation and query-planning model |
 | `RAG_RATE_LIMIT_ENABLED` | `0` | Enable Redis-backed admission control; set to `1` for public deployment |
 | `REDIS_URL` | unset | Managed Redis connection URL, required when admission control is enabled |
-| `SINGLE_USER_ID` | `single-user` | Fixed local identity for conversations and rate limits |
-| `SHARED_CORPUS_OWNER_ID` | `__shared_corpus__` | Internal owner used for the one shared corpus |
-| `RAG_RATE_LIMIT_ASK_PER_MINUTE` / `ASK_BURST` | `10` / `3` | Sustained and burst allowance for the single user |
-| `RAG_RATE_LIMIT_WEB_PER_MINUTE` / `WEB_BURST` | `5` / `2` | Web-search allowance for the single user |
-| `RAG_RATE_LIMIT_IMAGE_PER_MINUTE` / `IMAGE_BURST` | `2` / `1` | Image-generation allowance for the single user |
-| `RAG_RATE_LIMIT_INGEST_PER_HOUR` / `INGEST_BURST` | `5` / `5` | Ingestion starts allowed for the single user |
+| `FIREBASE_PROJECT_ID` | unset | Firebase project whose sign-ins the API accepts |
+| `GOOGLE_APPLICATION_CREDENTIALS` | unset | Path to the Firebase service-account key (needed outside Google Cloud) |
+| `LEGACY_ADMIN_UID` | unset | Firebase UID that inherits conversations saved before sign-in |
+| `SESSION_COOKIE_MAX_AGE_S` | `432000` (5 days) | Session length; Firebase allows 5 minutes to 2 weeks |
+| `SESSION_COOKIE_SECURE` / `SAMESITE` | `1` / `lax` | Cookie flags; `dev.py` turns `Secure` off for local HTTP |
+| `SHARED_CORPUS_OWNER_ID` | `__shared_corpus__` | Internal owner used for the shared library |
+| `RAG_RATE_LIMIT_ASK_PER_MINUTE` / `ASK_BURST` | `10` / `3` | Sustained and burst allowance per user or guest |
+| `RAG_RATE_LIMIT_WEB_PER_MINUTE` / `WEB_BURST` | `5` / `2` | Web-search allowance per user |
+| `RAG_RATE_LIMIT_IMAGE_PER_MINUTE` / `IMAGE_BURST` | `2` / `1` | Image-generation allowance per user |
+| `RAG_RATE_LIMIT_INGEST_PER_HOUR` / `INGEST_BURST` | `5` / `5` | Ingestion starts allowed per user |
 | `RAG_CONCURRENCY_INTERACTIVE` | `4` | Shared active document-answer limit across all replicas |
 | `RAG_CONCURRENCY_WEB` | `2` | Shared active web-search limit across all replicas |
 | `RAG_CONCURRENCY_IMAGE` | `1` | Shared active image-generation limit across all replicas |
@@ -689,8 +713,9 @@ in `.env` as shown in `.env.example`:
 
 ### Public API admission control
 
-Rate limits use the fixed single-user ID, hashed before it becomes part of a
-Redis key. Token-bucket updates and multi-bucket charges are atomic Lua
+Rate limits are keyed by the verified Firebase UID, or for guests by a hash of
+the client address; either is hashed before it becomes part of a Redis key.
+Administrators are exempt. Token-bucket updates and multi-bucket charges are atomic Lua
 operations, so Web + Image requests cannot bypass a more expensive bucket.
 Concurrency slots are global renewable Redis leases: they coordinate multiple
 Uvicorn workers and deployment replicas and expire after a crashed worker.

@@ -8,9 +8,9 @@ Consolidated findings for the Hindi/English RAG app. Each result is tagged with 
   ported into this repo. *Action: port the script/results back to make it reproducible here.*
 - ⚪ **Hypothesis** — believed/expected, not yet measured.
 
-Last updated: 2026-12-10.
+Last updated: 2026-12-17.
 
-- 🟢 **Repo-verified (2026-10-19):** Single-user mode skips application sign-in and treats every request as the local administrator. The production Compose file publishes ports 80/443, so deployment ingress must be restricted at the VM firewall/security group.
+- 🟢 **Repo-verified (2026-10-19, superseded by §69):** Single-user mode skips application sign-in and treats every request as the local administrator. The production Compose file publishes ports 80/443, so deployment ingress must be restricted at the VM firewall/security group.
 
 - 🟣 **Cloud session (2026-09-16):** The Swadhyay Sadan course page exposed 342 book entries in 12 folders; 59 filename labels were visually truncated with ellipses and should be verified before download.
 - 🟢 **Repo-verified (2026-09-16):** `AuthGate` rendered Firebase auth errors as a third item in the sign-in tray's single flex row, allowing long errors to compete horizontally with the Sign in button. The new error state moves the message to a full-width second row; frontend lint and production build both pass.
@@ -1832,3 +1832,49 @@ upload that hits the daily cap in the app would hang the same way rather than fa
 
 🟢 **Work-loss bug in the sweep:** `embed()` saved its cache only after a whole chunk size finished,
 so a throttled or capped run discarded every batch it had already paid for (same pattern as §10).
+
+## 69. Firebase sign-in restored on `aws`; guests read the shared library with citations (2026-12-17)
+
+🟢 **Repo-verified:** `main` still had the complete Firebase setup; `aws` is `main` plus 45
+commits, and one of them (`9faf53e`) removed Firebase **and** switched Gemini to the Developer API
+in the same commit. So `git revert` would also have brought back the old Vertex code. Auth was
+restored file by file instead, leaving the Gemini changes untouched.
+
+🟢 **Access rules now enforced by the API** (`_readable_owner_ids` / `_corpus_owner_id` in `api.py`,
+filters in `owner_scope.py`):
+
+| Who | Reads | Writes to | History |
+|---|---|---|---|
+| Guest | shared library, **with citations** | — | not saved |
+| User | shared + own uploads (Chroma `owner_id $in [...]`) | own corpus | own only |
+| Admin (`admin` claim) | shared | shared | own only |
+
+A real in-memory Chroma test confirms the `$in` filter returns shared + own rows and not another
+user's. In the browser (dev server, no Firebase keys), a guest saw all 69 shared documents, opened
+a shared PDF (200), got a cited answer (`panchatantra.pdf` pp. 40–42), and was refused
+`/conversations`, `/upload`, and web search (401). The signed-in path is covered by unit tests
+only, until Firebase keys are configured.
+
+🟢 **Data-loss trap removed:** single-user `conversation_store._ensure_schema` ran
+`UPDATE conversations SET owner_id='single-user' WHERE owner_id != 'single-user'` on **every
+connection**. With real users it would merge everyone's chats into one account. Any Firebase-era
+owners on the VM were already rewritten by it. Now only pre-auth owners (`single-user`,
+`local-user`, empty) move, and only to `LEGACY_ADMIN_UID` when set.
+
+🟢 **Guests behind Caddy shared one rate-limit bucket:** uvicorn trusts `X-Forwarded-For` only from
+`127.0.0.1` by default, so every guest appeared as Caddy's container IP (10 asks/min shared by all
+guests). The backend now runs with `--forwarded-allow-ips '*'`, which is safe only because its port
+is unpublished and Caddy overwrites the header.
+
+🟢 **Firebase Admin on AWS needs a service-account key** (Firebase docs: session cookies "can only be
+generated using authorized service accounts"; verification needs only the project ID). It is a
+Compose secret at `secrets/firebase-admin.json`; `secrets/` was not in `.gitignore` or
+`.dockerignore` and now is in both.
+
+🟢 **Test baseline:** before this change 26 tests failed (the tenancy tests were written for
+Firebase); after it, 219/220 pass. Still failing, unrelated: `test_citations_use_one_exact_retrieved_label_each`
+expects prompt wording replaced on 2026-10-24 (`c9abb5e`). Also pre-existing: `npm run lint` crashes
+inside `eslint-plugin-react` under ESLint 10 (`getFilename is not a function`) on any file.
+
+🟢 **Local data gap:** `CIL.pdf` (and possibly others) is indexed but absent from local `data/`, so
+its source link returns 404 — the case S3-as-source-of-truth is meant to remove.

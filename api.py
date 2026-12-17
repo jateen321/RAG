@@ -1,5 +1,6 @@
 """FastAPI interface for the Gyaan Sarthi RAG pipeline."""
 
+import hashlib
 import logging
 import os
 import re
@@ -11,7 +12,7 @@ from typing import Callable
 from uuid import uuid4
 
 from fastapi import (
-    Depends, FastAPI, File, Form, HTTPException, Query, Request,
+    Depends, FastAPI, File, Form, HTTPException, Query, Request, Response,
     UploadFile, status,
 )
 from fastapi.concurrency import run_in_threadpool
@@ -21,14 +22,22 @@ from chromadb.errors import InternalError as ChromaInternalError
 from config import (
     CONVERSATION_DB_PATH,
     DATA_DIR,
+    FIREBASE_PROJECT_ID,
     GENERATED_IMAGE_DIR,
     INDEX_FOLDER_ROOTS,
+    SESSION_COOKIE_MAX_AGE_S,
+    SESSION_COOKIE_NAME,
+    SESSION_COOKIE_SAMESITE,
+    SESSION_COOKIE_SECURE,
     SHARED_CORPUS_OWNER_ID,
 )
 from auth import (
     AuthenticatedUser,
+    create_session_cookie,
     get_current_user,
+    get_optional_user,
     require_admin,
+    verify_session_cookie,
 )
 from conversation_store import (
     attach_generated_image,
@@ -56,12 +65,14 @@ from rate_limit import (
     RateLimitUnavailable,
     get_rate_limiter,
 )
+from owner_scope import owner_ids
 from backend.api import files as api_files
 from backend.api.models import (
     AskRequest,
     EditExchangeRequest,
     FolderIndexRequest,
     IndexRequest,
+    SessionRequest,
     YouTubeIndexRequest,
 )
 
@@ -81,12 +92,12 @@ def _save_generated_image(image_id: str, data: bytes) -> Path:
 
 
 def _tenant_data_root(owner_id: str) -> Path:
-    return api_files.tenant_data_root(owner_id, DATA_DIR)
+    return api_files.tenant_data_root(owner_id, DATA_DIR, FIREBASE_PROJECT_ID)
 
 
 def _resolve_data_document(filename: str, owner_id: str | None = None) -> Path:
     return api_files.resolve_data_document(
-        filename, owner_id, DATA_DIR
+        filename, owner_id, DATA_DIR, FIREBASE_PROJECT_ID
     )
 
 
@@ -112,14 +123,28 @@ ALLOWED_CONTENT_TYPES = {
 }
 
 _STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-def _corpus_owner_id(user: AuthenticatedUser) -> str:
-    """Select the corpus visible to a request.
+def _corpus_owner_id(user: AuthenticatedUser | None) -> str:
+    """Select the one corpus a request writes to (uploads, imports).
 
-    Every request belongs to the same local user and therefore sees the same
-    corpus. The identity is fixed in auth.py for this single-user deployment.
+    Administrators curate the shared library. Every other verified user writes
+    to a private corpus keyed by their Firebase UID. Guests cannot write, so the
+    shared value here only matters for reads.
     """
-    del user
-    return SHARED_CORPUS_OWNER_ID
+    if user is None or user.is_admin:
+        return SHARED_CORPUS_OWNER_ID
+    return user.uid
+
+
+def _readable_owner_ids(user: AuthenticatedUser | None) -> str | tuple[str, ...]:
+    """Select every corpus a request may read (an ``owner_scope`` scope).
+
+    Everyone reads the shared library. A signed-in user also reads their own
+    uploads, and never another user's.
+    """
+    own = _corpus_owner_id(user)
+    if own == SHARED_CORPUS_OWNER_ID:
+        return SHARED_CORPUS_OWNER_ID
+    return (SHARED_CORPUS_OWNER_ID, own)
 
 
 @app.middleware("http")
@@ -173,7 +198,20 @@ def _rate_limited(
                 select(arguments.arguments) if select else (rates, concurrency)
             )
             user = arguments.arguments["user"]
-            identity = user.uid
+            if user is not None and user.is_admin:
+                return await endpoint(*args, **kwargs)
+            if user is None:
+                http_request = arguments.arguments.get("http_request")
+                client_host = (
+                    http_request.client.host
+                    if isinstance(http_request, Request) and http_request.client
+                    else "unknown"
+                )
+                identity = "guest:" + hashlib.sha256(
+                    client_host.encode("utf-8")
+                ).hexdigest()
+            else:
+                identity = user.uid
             try:
                 limiter = get_rate_limiter()
             except RuntimeError as exc:
@@ -209,6 +247,8 @@ def _rate_limited(
 
 def _ask_request_limits(arguments: dict) -> tuple[tuple[str, ...], tuple[str, ...]]:
     payload = arguments["payload"]
+    if arguments["user"] is None:
+        return _answer_limits(False, False)
     return _answer_limits(payload.use_web, payload.generate_image)
 
 
@@ -241,32 +281,86 @@ def _require_trusted_origin(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Untrusted request origin.")
 
 
+@app.post("/auth/session")
+async def session_login(
+    payload: SessionRequest,
+    request: Request,
+    response: Response,
+) -> dict:
+    """Exchange a recently issued Firebase ID token for an HttpOnly session."""
+    _require_trusted_origin(request)
+    try:
+        session_cookie = await run_in_threadpool(
+            create_session_cookie, payload.id_token, SESSION_COOKIE_MAX_AGE_S
+        )
+        user = await run_in_threadpool(verify_session_cookie, session_cookie)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    response.set_cookie(
+        SESSION_COOKIE_NAME,
+        session_cookie,
+        max_age=SESSION_COOKIE_MAX_AGE_S,
+        httponly=True,
+        secure=SESSION_COOKIE_SECURE,
+        samesite=SESSION_COOKIE_SAMESITE,
+        path="/",
+    )
+    return {"uid": user.uid, "email": user.email, "is_admin": user.is_admin}
+
+
+@app.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def session_logout(request: Request, response: Response) -> None:
+    _require_trusted_origin(request)
+    response.delete_cookie(
+        SESSION_COOKIE_NAME,
+        path="/",
+        secure=SESSION_COOKIE_SECURE,
+        httponly=True,
+        samesite=SESSION_COOKIE_SAMESITE,
+    )
+
+
 @app.get("/auth/me")
 async def session_identity(
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict:
-    """Expose the configured single-user identity to the frontend."""
     return {"uid": user.uid, "email": user.email, "is_admin": user.is_admin}
 
 
 @app.get("/health")
 def health(
-    user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser | None = Depends(get_optional_user),
 ) -> dict:
-    """Report liveness and the one user's shared corpus statistics."""
+    """Report liveness and the library visible to this request.
+
+    Guests see the whole shared library; signed-in users also see their own
+    uploads.
+    """
     from indexer import get_stats
 
-    return {"status": "ok", **get_stats(owner_id=_corpus_owner_id(user))}
+    return {"status": "ok", **get_stats(owner_id=_readable_owner_ids(user))}
+
+
+def _resolve_readable_document(
+    source_path: str, user: AuthenticatedUser | None
+) -> Path:
+    """Find a source in the caller's own corpus first, then the shared one."""
+    for owner_id in reversed(owner_ids(_readable_owner_ids(user))):
+        try:
+            return _resolve_data_document(source_path, owner_id)
+        except ValueError:
+            continue
+    raise ValueError(f"Document not found: {source_path}")
 
 
 @app.get("/documents/{source_path:path}", response_class=FileResponse)
 def open_document(
     source_path: str,
-    user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser | None = Depends(get_optional_user),
 ) -> FileResponse:
-    """Open a user's own source or an administrator-managed shared source."""
+    """Open a shared source, or one of the signed-in user's own sources."""
     try:
-        document_path = _resolve_data_document(source_path, _corpus_owner_id(user))
+        document_path = _resolve_readable_document(source_path, user)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Document not found.") from exc
 
@@ -283,13 +377,13 @@ async def resolve_legacy_passage(
     source: str = Query(min_length=1, max_length=4096),
     page: int = Query(ge=0),
     preview: str = Query(min_length=1, max_length=500),
-    user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser | None = Depends(get_optional_user),
 ) -> dict:
     """Resolve citations saved before source responses included chunk IDs."""
     from indexer import get_chunk_by_citation
 
     passage = await run_in_threadpool(
-        get_chunk_by_citation, source, page, preview, _corpus_owner_id(user)
+        get_chunk_by_citation, source, page, preview, _readable_owner_ids(user)
     )
     if passage is None:
         raise HTTPException(status_code=404, detail="Exact cited passage not found.")
@@ -300,13 +394,13 @@ async def resolve_legacy_passage(
 async def passage_detail(
     chunk_id: str,
     source: str = Query(min_length=1, max_length=4096),
-    user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser | None = Depends(get_optional_user),
 ) -> dict:
     """Return one cited passage, scoped to its source to prevent id confusion."""
     from indexer import get_chunk
 
     passage = await run_in_threadpool(
-        get_chunk, chunk_id, source, _corpus_owner_id(user)
+        get_chunk, chunk_id, source, _readable_owner_ids(user)
     )
     if passage is None:
         raise HTTPException(status_code=404, detail="Passage not found.")
@@ -317,15 +411,24 @@ async def passage_detail(
 @_rate_limited(select=_ask_request_limits)
 async def ask_question(
     payload: AskRequest,
-    user: AuthenticatedUser = Depends(get_current_user),
+    http_request: Request,
+    user: AuthenticatedUser | None = Depends(get_optional_user),
 ) -> dict:
+    """Answer a question. Guests get cited answers that are never saved."""
+    if user is None and (
+        payload.conversation_id or payload.use_web or payload.generate_image
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sign in to save conversations, search the web, or generate images.",
+        )
     return await _answer_and_record(
         payload.question,
         payload.conversation_id,
         use_web=payload.use_web,
         generate_image_requested=payload.generate_image,
-        conversation_owner_id=user.uid,
-        corpus_owner_id=_corpus_owner_id(user),
+        conversation_owner_id=user.uid if user else None,
+        corpus_owner_ids=_readable_owner_ids(user),
     )
 
 
@@ -366,7 +469,7 @@ async def ask_question_with_image(
         use_web=use_web,
         generate_image_requested=generate_image,
         conversation_owner_id=user.uid,
-        corpus_owner_id=_corpus_owner_id(user),
+        corpus_owner_ids=_readable_owner_ids(user),
     )
 
 
@@ -379,7 +482,7 @@ async def _answer_and_record(
     use_web: bool = False,
     generate_image_requested: bool = False,
     conversation_owner_id: str | None,
-    corpus_owner_id: str,
+    corpus_owner_ids: str | tuple[str, ...],
 ) -> dict:
     from rag_engine import (
         ask_with_sources,
@@ -429,7 +532,7 @@ async def _answer_and_record(
             document_kwargs = {
                 "prepare_image_prompt": True,
             } if generate_image_requested else {}
-            document_kwargs["owner_id"] = corpus_owner_id
+            document_kwargs["owner_id"] = corpus_owner_ids
             result = await run_in_threadpool(
                 ask_with_sources,
                 question,
@@ -555,7 +658,7 @@ async def edit_exchange(
             ask_with_sources,
             question,
             chat_history=history,
-            owner_id=_corpus_owner_id(user),
+            owner_id=_readable_owner_ids(user),
         )
         replaced = await run_in_threadpool(
             replace_exchange_and_truncate,

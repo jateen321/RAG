@@ -139,10 +139,11 @@ class FirebaseAuthenticationTests(unittest.TestCase):
 
         self.assertEqual(raised.exception.status_code, 401)
 
-    def test_guest_question_uses_shared_corpus_without_persistence(self):
+    def test_guest_question_uses_shared_corpus_with_citations_and_no_persistence(self):
+        sources = [{"source": "Jateen_Resume.pdf", "page": 1, "preview": "Shared"}]
         answer = {
             "answer": "Shared answer ⟦Jateen_Resume.pdf, Page 1⟧",
-            "sources": [],
+            "sources": sources,
             "timings": {"total_s": 0.1},
         }
         limiter = AllowAllLimiter()
@@ -157,8 +158,11 @@ class FirebaseAuthenticationTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.json()["conversation_id"])
-        self.assertEqual(response.json()["answer"], "Shared answer")
-        self.assertNotIn("sources", response.json())
+        # Guests see the shared library's citations exactly as users do.
+        self.assertEqual(
+            response.json()["answer"], "Shared answer ⟦Jateen_Resume.pdf, Page 1⟧"
+        )
+        self.assertEqual(response.json()["sources"], sources)
         ask.assert_called_once_with(
             "What is in the shared corpus?",
             chat_history=[],
@@ -181,7 +185,7 @@ class FirebaseAuthenticationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
         search.assert_not_called()
 
-    def test_non_admin_question_uses_private_corpus_and_returns_sources(self):
+    def test_non_admin_question_reads_shared_and_own_corpus(self):
         user = auth.AuthenticatedUser(uid="ordinary-user", email="ordinary@example.com")
         api.app.dependency_overrides[auth.get_current_user] = lambda: user
         api.app.dependency_overrides[auth.get_optional_user] = lambda: user
@@ -205,7 +209,7 @@ class FirebaseAuthenticationTests(unittest.TestCase):
         ask.assert_called_once_with(
             "What is in my notes?",
             chat_history=[],
-            owner_id="ordinary-user",
+            owner_id=(api.SHARED_CORPUS_OWNER_ID, "ordinary-user"),
         )
 
     def test_non_admin_uploads_to_private_corpus(self):
@@ -265,7 +269,7 @@ class FirebaseAuthenticationTests(unittest.TestCase):
             api.SHARED_CORPUS_OWNER_ID,
         )
 
-    def test_non_admin_health_reports_private_library(self):
+    def test_non_admin_health_reports_shared_and_own_library(self):
         user = auth.AuthenticatedUser(uid="ordinary-user", is_admin=False)
         api.app.dependency_overrides[auth.get_optional_user] = lambda: user
         with patch("indexer.get_stats", return_value={"total_chunks": 2}) as stats:
@@ -273,26 +277,44 @@ class FirebaseAuthenticationTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["total_chunks"], 2)
-        stats.assert_called_once_with(owner_id="ordinary-user")
+        stats.assert_called_once_with(
+            owner_id=(api.SHARED_CORPUS_OWNER_ID, "ordinary-user")
+        )
 
-    def test_non_admin_can_open_only_own_document(self):
+    def test_private_document_is_hidden_from_other_users_and_guests(self):
         user = auth.AuthenticatedUser(uid="ordinary-user", is_admin=False)
         other = auth.AuthenticatedUser(uid="other-user", is_admin=False)
-        api.app.dependency_overrides[auth.get_current_user] = lambda: user
         with tempfile.TemporaryDirectory() as data_dir, patch.object(
             api, "DATA_DIR", data_dir
         ), patch.object(api, "FIREBASE_PROJECT_ID", "test-project"):
             own_document = api._tenant_data_root(user.uid) / "notes.txt"
             own_document.parent.mkdir(parents=True, exist_ok=True)
             own_document.write_text("private notes", encoding="utf-8")
-            own_response = TestClient(api.app).get("/documents/notes.txt")
 
-            api.app.dependency_overrides[auth.get_current_user] = lambda: other
+            api.app.dependency_overrides[auth.get_optional_user] = lambda: user
+            own_response = TestClient(api.app).get("/documents/notes.txt")
+            api.app.dependency_overrides[auth.get_optional_user] = lambda: other
             other_response = TestClient(api.app).get("/documents/notes.txt")
+            api.app.dependency_overrides.clear()
+            guest_response = TestClient(api.app).get("/documents/notes.txt")
 
         self.assertEqual(own_response.status_code, 200)
         self.assertEqual(own_response.text, "private notes")
         self.assertEqual(other_response.status_code, 404)
+        self.assertEqual(guest_response.status_code, 404)
+
+    def test_signed_in_user_also_opens_shared_documents(self):
+        user = auth.AuthenticatedUser(uid="ordinary-user", is_admin=False)
+        api.app.dependency_overrides[auth.get_optional_user] = lambda: user
+        with tempfile.TemporaryDirectory() as data_dir, patch.object(
+            api, "DATA_DIR", data_dir
+        ), patch.object(api, "FIREBASE_PROJECT_ID", "test-project"):
+            # Pre-tenancy shared files live directly in data/.
+            (Path(data_dir) / "shared.txt").write_text("shared", encoding="utf-8")
+            response = TestClient(api.app).get("/documents/shared.txt")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.text, "shared")
 
 
 class ConversationTenancyTests(unittest.TestCase):

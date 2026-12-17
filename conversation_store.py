@@ -10,10 +10,13 @@ from pathlib import Path
 from uuid import uuid4
 
 from citation_sources import align_answer_sources
-from config import SINGLE_USER_ID
+from config import LEGACY_ADMIN_UID
 
 
-LOCAL_OWNER_ID = SINGLE_USER_ID
+LOCAL_OWNER_ID = "local-user"
+# Owners written before Firebase sign-in: the single-user deployment and the
+# command-line tools. They are handed to LEGACY_ADMIN_UID when it is set.
+_PRE_AUTH_OWNER_IDS = ("single-user", LOCAL_OWNER_ID)
 
 
 def _now() -> str:
@@ -58,11 +61,14 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
     }
     if "owner_id" not in conversation_columns:
         connection.execute("ALTER TABLE conversations ADD COLUMN owner_id TEXT")
-    # Consolidate existing account-owned rows into the one local account.
-    connection.execute(
-        "UPDATE conversations SET owner_id = ? WHERE owner_id IS NULL OR owner_id != ?",
-        (SINGLE_USER_ID, SINGLE_USER_ID),
-    )
+    if LEGACY_ADMIN_UID:
+        # Only rows from before sign-in move; rows owned by a Firebase UID are
+        # never touched, so one user's chats cannot leak into another account.
+        connection.execute(
+            "UPDATE conversations SET owner_id = ? "
+            "WHERE owner_id IS NULL OR owner_id = '' OR owner_id IN (?, ?)",
+            (LEGACY_ADMIN_UID, *_PRE_AUTH_OWNER_IDS),
+        )
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS exchanges (

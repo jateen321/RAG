@@ -243,19 +243,19 @@ function locationLabel(source: Source) {
   return source.page ? `Page ${source.page}` : 'PDF passage';
 }
 
-function sourceHref(source: Source, allowDocumentDownload: boolean) {
+// Guests may open shared sources too; the API decides which documents a
+// request can read, so the client never hides a link based on sign-in state.
+function sourceHref(source: Source) {
   if (source.timestamp_url) return source.timestamp_url;
   if (source.source_url) return source.source_url;
-  if (!allowDocumentDownload) return null;
   if (!['pdf', 'text', 'markdown'].includes(source.source_type || '')) return null;
   const encodedPath = source.source.split('/').map(encodeURIComponent).join('/');
   const pageAnchor = source.source_type === 'pdf' && source.page ? `#page=${source.page}` : '';
   return `${API_URL}/documents/${encodedPath}${pageAnchor}`;
 }
 
-function documentHref(document: DocumentInfo, allowDocumentDownload: boolean) {
+function documentHref(document: DocumentInfo) {
   if (document.source_type === 'youtube') return document.source_url || null;
-  if (!allowDocumentDownload) return null;
   if (!['pdf', 'text', 'markdown'].includes(document.source_type || '')) return null;
   const encodedPath = document.source.split('/').map(encodeURIComponent).join('/');
   return `${API_URL}/documents/${encodedPath}`;
@@ -273,6 +273,10 @@ function LoadingAnswer({ web = false }: { web?: boolean }) {
 export default function ChatWorkspace() {
   const { identity, checking: checkingAuth } = useAuth();
   const isAuthenticated = Boolean(identity);
+  const isAdmin = identity?.is_admin === true;
+  // Signed-in users read the shared library plus their own uploads; admins
+  // curate the shared library; guests read the shared library.
+  const libraryLabel = isAuthenticated && !isAdmin ? 'Your library' : 'Shared library';
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState('');
   const [question, setQuestion] = useState('');
@@ -893,7 +897,7 @@ export default function ChatWorkspace() {
   }
 
   function openCitation(source: Source) {
-    const href = sourceHref(source, isAuthenticated);
+    const href = sourceHref(source);
     if (source.source_type === 'web' && href) {
       window.open(href, '_blank', 'noopener,noreferrer');
       return;
@@ -975,15 +979,15 @@ export default function ChatWorkspace() {
         />
 
         <div className="library-heading">
-          <span>{isAuthenticated ? 'Your library' : 'Shared library'}</span>
-          <span className="library-count">{isAuthenticated ? health?.documents?.length ?? '—' : '—'}</span>
+          <span>{libraryLabel}</span>
+          <span className="library-count">{health?.documents?.length ?? '—'}</span>
         </div>
 
         <div className="document-list">
           {!health && !healthError && <div className="library-loading"><span /><span /><span /></div>}
           {healthError && <button className="inline-error" type="button" onClick={() => void refreshHealth()}>{healthError} <strong>Retry</strong></button>}
-          {isAuthenticated && health?.documents?.map((document) => {
-            const href = documentHref(document, isAuthenticated);
+          {health?.documents?.map((document) => {
+            const href = documentHref(document);
             const content = <>
               <BookIcon youtube={document.source_type === 'youtube'} />
               <span>
@@ -1002,15 +1006,15 @@ export default function ChatWorkspace() {
               </div>
             );
           })}
-          {isAuthenticated && health?.documents?.length === 0 && <p className="empty-library">Your library is empty. Add a source to get started.</p>}
-          {!isAuthenticated && health && <p className="empty-library">Sign in to inspect sources and save your conversations.</p>}
+          {health?.documents?.length === 0 && <p className="empty-library">{isAuthenticated ? (isAdmin ? 'The shared library is empty. Add a source to make it available to everyone.' : 'Your library is empty. Upload a document to get started.') : 'The shared library is empty.'}</p>}
+          {!isAuthenticated && health && <p className="empty-library">Sign in to upload your own documents and save your conversations.</p>}
         </div>
 
         <div className={`index-status ${healthError ? 'offline' : ''}`}>
           <span className="status-dot" />
           <span>
             <strong>{healthError ? 'Server unavailable' : health ? 'Knowledge base ready' : 'Connecting…'}</strong>
-            <small>{health?.total_chunks != null ? `${health.total_chunks} passages indexed` : health ? `Ask a question to search your library.` : 'Checking your library'}</small>
+            <small>{health?.total_chunks != null ? `${health.total_chunks} passages indexed` : health ? `Ask a question to search the ${libraryLabel.toLowerCase()}.` : 'Checking the library'}</small>
           </span>
         </div>
       </aside>
@@ -1132,7 +1136,7 @@ export default function ChatWorkspace() {
                         </button>
                         <div className="inline-sources">
                           {message.sources.map((source, index) => {
-                            const href = sourceHref(source, isAuthenticated);
+                            const href = sourceHref(source);
                             const content = <><strong>{index + 1}. {locationLabel(source)}</strong><span>{source.source}</span></>;
                             return source.preview
                               ? <button type="button" onClick={() => void viewPassage(source)} aria-label={`View cited passage from ${source.source}`} key={`${source.source}-${index}`}>{content}</button>
@@ -1162,7 +1166,7 @@ export default function ChatWorkspace() {
                 <button type="button" onClick={clearPromptImage} aria-label="Remove attached image" title="Remove image">×</button>
               </div>
             )}
-            <textarea value={question} onChange={(event) => setQuestion(event.target.value)} onPaste={isAuthenticated ? pastePromptImage : undefined} onKeyDown={handleQuestionKey} aria-label="Ask a question" placeholder="Ask a question about your library…" rows={1} maxLength={2000} />
+            <textarea value={question} onChange={(event) => setQuestion(event.target.value)} onPaste={isAuthenticated ? pastePromptImage : undefined} onKeyDown={handleQuestionKey} aria-label="Ask a question" placeholder={`Ask a question about the ${libraryLabel.toLowerCase()}…`} rows={1} maxLength={2000} />
             <div className="composer-footer">
               <div className="composer-tools">
                 {isAuthenticated ? (
@@ -1218,7 +1222,7 @@ export default function ChatWorkspace() {
             <h2>Sources for this answer.</h2>
             <div className="source-list">
               {activeSources.map((source, index) => {
-                const href = sourceHref(source, isAuthenticated);
+                const href = sourceHref(source);
                 const content = (
                   <>
                     <div className="source-card-head"><span>{String(index + 1).padStart(2, '0')}</span><strong>{locationLabel(source)}</strong></div>
@@ -1258,10 +1262,10 @@ export default function ChatWorkspace() {
             <button className="modal-close" type="button" onClick={() => setPassageViewer(null)} aria-label="Close passage">×</button>
             <p className="eyebrow">RETRIEVED EVIDENCE</p>
             <h2 id="passage-title">{locationLabel(passageViewer.source)}</h2>
-            {sourceHref(passageViewer.source, isAuthenticated) ? (
+            {sourceHref(passageViewer.source) ? (
               <a
                 className="passage-source passage-source-link"
-                href={sourceHref(passageViewer.source, isAuthenticated) || undefined}
+                href={sourceHref(passageViewer.source) || undefined}
                 target="_blank"
                 rel="noreferrer"
                 aria-label={`Open ${passageViewer.source.video_title || passageViewer.source.source} at ${locationLabel(passageViewer.source)}`}
@@ -1281,8 +1285,8 @@ export default function ChatWorkspace() {
 
             <div className="modal-actions">
               <button type="button" className="secondary" onClick={() => setPassageViewer(null)}>Close</button>
-              {sourceHref(passageViewer.source, isAuthenticated) && (
-                <a className="primary" href={sourceHref(passageViewer.source, isAuthenticated) || undefined} target="_blank" rel="noreferrer">
+              {sourceHref(passageViewer.source) && (
+                <a className="primary" href={sourceHref(passageViewer.source) || undefined} target="_blank" rel="noreferrer">
                   Open original at {locationLabel(passageViewer.source)}
                 </a>
               )}

@@ -24,6 +24,7 @@ from config import (
 )
 from embedding_client import get_embedding_client
 from chroma_lock import LockedCollection, chroma_db_lock, validate_chroma_store
+from owner_scope import OwnerScope, owner_allowed
 
 console = Console()
 
@@ -746,15 +747,20 @@ def index_document(
         )
 
 
-def _find_document_id(source_name: str, owner_id: str | None = None) -> str | None:
-    """Resolve a displayed source name to its stored document ID."""
+def _find_document_id(source_name: str, owner_id: OwnerScope = None) -> str | None:
+    """Resolve a displayed source name to its stored document ID.
+
+    Returns None when the name is ambiguous inside the scope (for example a
+    user uploaded a file with the same name as a shared one), so a citation is
+    never resolved to a guessed document.
+    """
     metadatas = _get_collection().get(include=["metadatas"])["metadatas"] or []
     matches = {
         md.get("document_id")
         for md in metadatas
         if md
         and md.get("source_name", "").casefold() == source_name.casefold()
-        and (owner_id is None or md.get("owner_id") == owner_id)
+        and owner_allowed(owner_id, md.get("owner_id"))
     }
     matches.discard(None)
     return next(iter(matches)) if len(matches) == 1 else None
@@ -829,7 +835,7 @@ def remove_document(source_name: str, owner_id: str | None = None) -> int:
 
 
 def get_chunk(
-    chunk_id: str, source_name: str, owner_id: str | None = None,
+    chunk_id: str, source_name: str, owner_id: OwnerScope = None,
 ) -> dict | None:
     """Return one indexed passage after verifying its displayed source name.
 
@@ -844,7 +850,7 @@ def get_chunk(
         return None
 
     md = (got["metadatas"] or [{}])[0] or {}
-    if owner_id is not None and md.get("owner_id") != owner_id:
+    if not owner_allowed(owner_id, md.get("owner_id")):
         return None
     if md.get("source_name", "").casefold() != source_name.casefold():
         return None
@@ -867,7 +873,7 @@ def get_chunk_by_citation(
     source_name: str,
     page_number: int,
     preview: str,
-    owner_id: str | None = None,
+    owner_id: OwnerScope = None,
 ) -> dict | None:
     """Resolve a legacy citation only when its preview identifies one exact chunk.
 
@@ -956,7 +962,7 @@ def get_document_chunks(
     return rows
 
 
-def get_stats(owner_id: str | None = None) -> dict:
+def get_stats(owner_id: OwnerScope = None) -> dict:
     """Get statistics about the indexed documents.
 
     Every chunk carries {"page", "source"} metadata, so we can aggregate it into
@@ -978,7 +984,10 @@ def get_stats(owner_id: str | None = None) -> dict:
 
         metadatas = collection.get(include=["metadatas"])["metadatas"] or []
         if owner_id is not None:
-            metadatas = [md for md in metadatas if md and md.get("owner_id") == owner_id]
+            metadatas = [
+                md for md in metadatas
+                if md and owner_allowed(owner_id, md.get("owner_id"))
+            ]
         count = len(metadatas)
 
         # source -> set of pages it contributed (a page yields several chunks)

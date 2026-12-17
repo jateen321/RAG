@@ -18,4 +18,6 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 COPY . .
 
 EXPOSE 8000
-CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
+# Only Caddy can reach this port (it is not published), and Caddy overwrites
+# X-Forwarded-For, so trusting it gives each guest their own rate-limit bucket.
+CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000", "--forwarded-allow-ips", "*"]

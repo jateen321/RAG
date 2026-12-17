@@ -204,16 +204,40 @@ GENERATED_IMAGE_DIR = os.getenv(
     os.path.join(DATA_DIR, "generated_images"),
 )
 
-# One local account owns conversations and privileged routes. Restrict network
-# access at the VM firewall because the app does not perform hosted sign-in.
-SINGLE_USER_ID = os.getenv("SINGLE_USER_ID", "single-user").strip()
-if not SINGLE_USER_ID:
-    raise ValueError("SINGLE_USER_ID cannot be empty.")
+# Firebase Authentication. The browser exchanges a Firebase ID token for an
+# HttpOnly session cookie. Conversations are keyed by the verified Firebase UID.
+# Guests and administrators read the shared corpus; signed-in users read the
+# shared corpus plus their own uploads.
+FIREBASE_PROJECT_ID = os.getenv("FIREBASE_PROJECT_ID", "").strip()
 SHARED_CORPUS_OWNER_ID = os.getenv(
     "SHARED_CORPUS_OWNER_ID", "__shared_corpus__"
 ).strip()
 if not SHARED_CORPUS_OWNER_ID:
     raise ValueError("SHARED_CORPUS_OWNER_ID cannot be empty.")
+SESSION_COOKIE_NAME = os.getenv("SESSION_COOKIE_NAME", "sarthi_session").strip()
+# Firebase session cookies may last from 5 minutes to 2 weeks.
+SESSION_COOKIE_MAX_AGE_S = min(
+    14 * 24 * 60 * 60,
+    max(300, int(os.getenv("SESSION_COOKIE_MAX_AGE_S", str(5 * 24 * 60 * 60)))),
+)
+SESSION_COOKIE_SECURE = os.getenv("SESSION_COOKIE_SECURE", "1").strip().lower() not in {
+    "0", "false", "no",
+}
+SESSION_COOKIE_SAMESITE = os.getenv("SESSION_COOKIE_SAMESITE", "lax").strip().lower()
+if SESSION_COOKIE_SAMESITE not in {"lax", "strict", "none"}:
+    raise ValueError("SESSION_COOKIE_SAMESITE must be lax, strict, or none.")
+if SESSION_COOKIE_SAMESITE == "none" and not SESSION_COOKIE_SECURE:
+    raise ValueError("SESSION_COOKIE_SECURE must be enabled when SameSite is none.")
+# Firebase recommends refusing to mint a session from an old ID token.
+AUTH_RECENT_SIGN_IN_MAX_AGE_S = max(
+    60, int(os.getenv("AUTH_RECENT_SIGN_IN_MAX_AGE_S", "300"))
+)
+AUTH_CHECK_REVOKED = os.getenv("AUTH_CHECK_REVOKED", "0").strip().lower() not in {
+    "0", "false", "no",
+}
+# Firebase UID that inherits conversations saved before sign-in existed
+# (owner "single-user" or no owner). Leave empty to keep them unassigned.
+LEGACY_ADMIN_UID = os.getenv("LEGACY_ADMIN_UID", "").strip()
 
 # Server-local folders that POST /index/folder may read. The CLI does not need
 # an allowlist because it already runs with the invoking user's permissions.

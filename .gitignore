@@ -19,3 +19,6 @@ VIDEO_NOTES.md
 
 # Readable YouTube transcripts saved at index time (see YOUTUBE_TRANSCRIPTS_DIR)
 transcripts/
+
+# Service-account keys (Firebase Admin). Never commit or bake into images.
+secrets/

@@ -13,6 +13,7 @@ from config import (
 )
 from embedding_client import get_embedding_client
 from chroma_lock import chroma_db_lock
+from owner_scope import OwnerScope, owner_where
 
 console = Console()
 
@@ -95,7 +96,7 @@ def _format_results(results: dict, query_index: int) -> list[dict]:
 
 
 def retrieve_many(
-    queries: list[str], top_k: int = None, owner_id: str | None = None,
+    queries: list[str], top_k: int = None, owner_id: OwnerScope = None,
 ) -> list[list[dict]]:
     """Retrieve one ranked list per query using one batched embedding call."""
     if not queries:
@@ -115,10 +116,11 @@ def retrieve_many(
             console.print("   Run: [bold]python app.py index <pdf_file>[/bold] first.")
             return [[] for _ in queries]
 
-        if owner_id is None:
+        where = owner_where(owner_id)
+        if where is None:
             count = collection.count()
         else:
-            count = len(collection.get(where={"owner_id": owner_id}, include=[])["ids"])
+            count = len(collection.get(where=where, include=[])["ids"])
         if count == 0:
             console.print("[red]❌ Database is empty. Index a PDF first.[/red]")
             return [[] for _ in queries]
@@ -126,14 +128,14 @@ def retrieve_many(
         results = collection.query(
             query_embeddings=query_embeddings,
             n_results=min(top_k, count),
-            **({"where": {"owner_id": owner_id}} if owner_id is not None else {}),
+            **({"where": where} if where is not None else {}),
             include=["documents", "metadatas", "distances"],
         )
     return [_format_results(results, i) for i in range(len(queries))]
 
 
 def retrieve(
-    query: str, top_k: int = None, owner_id: str | None = None,
+    query: str, top_k: int = None, owner_id: OwnerScope = None,
 ) -> list[dict]:
     """
     Retrieve the most relevant chunks for a given query.

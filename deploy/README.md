@@ -1,6 +1,7 @@
 # AWS EC2 VM deployment
 
-The app runs as a single-user Docker Compose stack on a persistent EC2 VM. It
+The app runs as a Docker Compose stack on a persistent EC2 VM, with Firebase
+(Google) sign-in. It
 uses local ChromaDB and SQLite state, Tesseract by default, and Gemini Developer
 API for model requests. OCR runs locally or through the Gemini Developer API.
 
@@ -60,8 +61,14 @@ docker compose --env-file .env.production -f docker-compose.production.yml ps
 curl -fsS "https://your-app-domain.example/api/health"
 ```
 
-Keep the populated `.env.production` file on the instance only. The single-user
-app has no sign-in boundary; restrict the security group to your IP.
+Keep the populated `.env.production` file on the instance only.
+
+Before the first start, put the Firebase service-account key on the instance at
+`secrets/firebase-admin.json` next to the compose file (`chmod 600`). Compose
+mounts it read-only into the backend; `docker compose up` refuses to start
+without it. Never commit or copy it into an image. In the Firebase console, add
+your app domain under Authentication → Settings → Authorized domains, or the
+Google sign-in popup is rejected.
 
 ## Backups and recovery
 
