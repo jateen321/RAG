@@ -2134,3 +2134,13 @@ mechanism for `.env`). Three edits in this change restarted it, which stops any 
 it. The YouTube import begun earlier had written nothing yet (23,623 chunks before and after).
 ⚪ `npx eslint` crashes inside `eslint-plugin-react` (`getFilename is not a function`) on untouched
 files too: a plugin/ESLint version mismatch that predates this change. `tsc --noEmit` passes.
+
+🟢 **First real use (admin, via the app):** the four PDF duplicates are gone and the kept copies are
+the `data/` ones (`data/CIL.pdf` 64, `data/Jateen_Resume.pdf` 6, `data/027. Bhagya…` 81,
+`data/bhagya-bada-ya-karm.pdf` 30). Index: 23,623 → **23,444** chunks, 69 → **65** documents.
+`verify_questions.py`: 72 / 72 ok afterwards.
+🔴 **Both English-titled YouTube copies are still indexed** (41 + 16 = the 57-chunk gap from the
+expected 23,387). Not a shared-id hazard: each title has its own `document_id`, so deleting one
+cannot remove the other. Not URL encoding either: the exact stored names, encoded as the app does,
+reach `remove_document` unchanged through the real route (TestClient, delete mocked). Cause
+unknown; the server log of that session was not reachable.
