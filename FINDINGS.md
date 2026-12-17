@@ -2063,3 +2063,39 @@ narrow to tune from one book. A per-document "force OCR" override is the honest 
 duplicate; unexplained), Bhagya Likhne Ki Kalam 81+79, CIL 64+64, bhagya-bada-ya-karm 30+30, and two
 YouTube videos indexed under two titles (`nHW0G6y1Wyg` 16+16, `JSUsGatxlWg` 41+41). Removing a copy
 costs no quota, but the eval's `expected_sources` lists both names, so it must be edited in step.
+
+## 73. Duplicate documents: only 4 of 7 pairs are true duplicates; the Gita's full text has no file (2026-12-17)
+
+Method: every chunk carries a `content_hash`, so two copies are identical exactly when their hash
+sets are equal. Compared each `X` / `data/X` pair and each YouTube video id indexed twice
+(read-only SQLite). All copies are owned by `__shared_corpus__`, so no user's private upload is involved.
+
+| pair | chunks | shared hashes | pages (distinct, range) | file on disk |
+|---|---|---|---|---|
+| CIL.pdf | 64 / 64 | **64** (identical) | — | **neither copy** |
+| Jateen_Resume.pdf | 6 / 6 | **6** (identical) | — | **neither copy** |
+| YouTube `JSUsGatxlWg` (EN / HI title) | 41 / 41 | **41** (identical) | — | — |
+| YouTube `nHW0G6y1Wyg` (EN / HI title) | 16 / 16 | **16** (identical) | — | — |
+| Bhagya Likhne Ki Kalam | 79 / 81 | 2 | 33, p2–34 / 33, p2–34 | `data/` only |
+| bhagya-bada-ya-karm | 30 / 30 | **0** | 12, p1–12 / 12, p1–12 | `data/` only |
+| SRIMAD-BHAGAVAD-GITA (root / `data/`) | 857 / 240 | 227 | **424**, p1–428 / **116**, p1–119 | `data/` only (428 pages) |
+
+🟢 **The two Bhagya pairs are the same pages OCR'd twice.** Both copies are 100% `ocr` over identical
+page ranges, yet share 0–2 hashes: OCR output differs run to run, and one changed character changes
+the hash. So they are duplicates in content but not in bytes, and a hash-only dedupe would have
+missed them. Keeping the `data/` copy (the one with a file) loses nothing substantive.
+
+🔴 **The Gita cannot simply be deduped.** The complete extraction (424 pages) is filed under
+`SRIMAD-BHAGAVAD-GITA.pdf`, which no longer exists, so its citations hit the §63 404. The copy
+backed by the real file, `data/SRIMAD-BHAGAVAD-GITA.pdf` (428 pages), was indexed for only 116
+pages, probably an interrupted run. Deleting the root copy drops 72% of the book from retrieval;
+deleting the `data/` copy leaves only chunks whose citations cannot open. Options: re-index
+`data/` in full (~860 embeddings, about a day's cap, §68), or move the root copy's metadata
+(`source_name`, `document_id`) to the `data/` name, which costs no embeddings but has not been
+tried and touches document identity (§20, stored citations).
+
+🔴 **CIL.pdf and Jateen_Resume.pdf have no file on disk under either name**, so their citations
+404 whichever copy is kept. Separate from deduplication.
+
+⚪ **Nothing deleted yet.** Each duplicate takes top-k slots from other evidence (§22). That matters
+most for multi-passage questions, which need several distinct chunks in the top 5.
