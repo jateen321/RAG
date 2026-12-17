@@ -1887,3 +1887,56 @@ user's private upload to guests and other users (test: all four requests 200). I
 when it lies inside the folder of the owner being looked up. The first attempt checked whether the
 *lookup root* was under `users/`, which failed because the shared library's own folder is also
 `data/users/<sha256("__shared_corpus__")>` when Firebase is on.
+
+## 70. Real Google sign-in verified locally; sign-out left the last chat on screen; dev.py orphans its servers (2026-12-17)
+
+🟢 **Real sign-in works end to end** (dev server, project `gyaan-sarthi`, a real Google account
+signed in through the browser pane):
+- `/auth/me` returned 200 with a 28-character Firebase UID; `is_admin` was `false` before the grant.
+- `document.cookie` did not contain `sarthi_session`, so the session cookie is `HttpOnly` and page
+  JavaScript (an XSS payload) cannot read it.
+- A signed-in user saw "Your library" (shared + own) and an empty history; the 3 old chats were
+  still owned by `single-user`, i.e. isolation held.
+- `grant_admin.py <uid>` (read-only) showed `admin claim: False`; `--grant` set it to `True`. Claims are
+  copied into the session cookie when it is minted, so the role takes effect only after signing in
+  again (or when the 5-day cookie expires): stateless verification trades instant role changes for
+  no per-request Firebase lookup.
+- Setting `LEGACY_ADMIN_UID` and restarting moved all 3 `single-user` chats to that UID (SQLite
+  count per owner before: `single-user|3`; after: `<uid>|3`) and they appeared in the history list.
+- A fake ID token sent to `/auth/session` returned 401, and the server log showed
+  `InvalidIdTokenError: Wrong number of segments`: a cheap check that Firebase Admin is configured
+  (a missing project ID returns 503 instead), separate from the Google popup step.
+- An early `/auth/me` 401 during the test was a race (it ran while the popup was still open); the log
+  order showed the real `POST /auth/session` → 200 came after it.
+
+🟢 **Setup pitfalls seen:** the console's JavaScript snippet (`apiKey: "…",`) had been pasted into
+`.env`, which the env loader cannot read; it became `FIREBASE_PROJECT_ID` in `.env` and four
+`NEXT_PUBLIC_FIREBASE_*` lines in `frontend/.env.local`. The downloaded service-account key was
+`-rw-r--r--` (readable by every account on the Mac) and was changed to `600`.
+
+🟢 **Sign-out left the last chat visible (cause verified; fix not yet checked in the browser):**
+after sign-out the page kept showing the open conversation, its citations, and any open passage
+until a reload or "New chat". Server access had ended: the question asked right after `POST
+/auth/logout` returned 200 as a guest and was **not** saved (the newest saved exchange is from
+2026-10-24), so the browser no longer sent the cookie. Cause: the sign-out branch of the identity
+effect in `chat-workspace.tsx` cleared the history list and modes but never `conversations`,
+`activeSources`, or `passageViewer`, which can hold passages from private uploads. The fix clears
+them on the signed-in → signed-out transition only, so a guest's in-tab chat is never wiped.
+⚪ *Pending:* sign in, open a chat, sign out, and confirm the page empties.
+
+🟢 **"Port 8000 is already occupied" after stopping the dev server: `dev.py` orphans its children.**
+`dev.py` starts uvicorn (reloader + worker, both holding the `:8000` socket) and `npm run dev`
+(vinext on `:3000`) with `start_new_session=True`, so each runs in its own process group and no
+signal aimed at `dev.py` reaches them; only its `finally:` cleanup stops them. Measured with a
+0.1 s port/PID monitor:
+
+| How `dev.py` stopped | Children | Ports |
+|---|---|---|
+| Graceful (app stop → `SIGTERM`) | all exited; logs show "■ Stopping …" for both | free 0.3 s later, when `dev.py` exited |
+| `kill -9` on `dev.py` only | all 5 survived (reloader, worker, helper, npm, vinext) | `:8000` and `:3000` still held 9 s later, with no owner left to stop them |
+
+This matches the earlier "stopped by the app 1 h 34 min ago" message followed by `preview_start`
+"reused" a still-running server. Separately, the orphaned uvicorn worker took about 8 s to exit
+after `SIGTERM` (state `U`), during which the reloader kept `:8000`, so a quick restart also fails.
+⚪ *Planned fix:* a pipe-based watchdog that stops both process groups when `dev.py` dies for any
+reason (`PR_SET_PDEATHSIG` is Linux-only, so it cannot be used on macOS).
