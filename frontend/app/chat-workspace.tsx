@@ -277,6 +277,7 @@ export default function ChatWorkspace() {
   // Signed-in users read the shared library plus their own uploads; admins
   // curate the shared library; guests read the shared library.
   const libraryLabel = isAuthenticated && !isAdmin ? 'Your library' : 'Shared library';
+  const libraryPhrase = isAuthenticated && !isAdmin ? 'your library' : 'the shared library';
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState('');
   const [question, setQuestion] = useState('');
@@ -1014,7 +1015,7 @@ export default function ChatWorkspace() {
           <span className="status-dot" />
           <span>
             <strong>{healthError ? 'Server unavailable' : health ? 'Knowledge base ready' : 'Connecting…'}</strong>
-            <small>{health?.total_chunks != null ? `${health.total_chunks} passages indexed` : health ? `Ask a question to search the ${libraryLabel.toLowerCase()}.` : 'Checking the library'}</small>
+            <small>{health?.total_chunks != null ? `${health.total_chunks} passages indexed` : health ? `Ask a question to search ${libraryPhrase}.` : 'Checking the library'}</small>
           </span>
         </div>
       </aside>
@@ -1166,7 +1167,7 @@ export default function ChatWorkspace() {
                 <button type="button" onClick={clearPromptImage} aria-label="Remove attached image" title="Remove image">×</button>
               </div>
             )}
-            <textarea value={question} onChange={(event) => setQuestion(event.target.value)} onPaste={isAuthenticated ? pastePromptImage : undefined} onKeyDown={handleQuestionKey} aria-label="Ask a question" placeholder={`Ask a question about the ${libraryLabel.toLowerCase()}…`} rows={1} maxLength={2000} />
+            <textarea value={question} onChange={(event) => setQuestion(event.target.value)} onPaste={isAuthenticated ? pastePromptImage : undefined} onKeyDown={handleQuestionKey} aria-label="Ask a question" placeholder={`Ask a question about ${libraryPhrase}…`} rows={1} maxLength={2000} />
             <div className="composer-footer">
               <div className="composer-tools">
                 {isAuthenticated ? (
