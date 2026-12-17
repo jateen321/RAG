@@ -370,8 +370,23 @@ export default function ChatWorkspace() {
   useEffect(() => {
     if (!checkingAuth) void refreshHealth();
   }, [checkingAuth, identity?.uid, identity?.is_admin, refreshHealth]);
+  const previousUid = useRef<string | null>(null);
   useEffect(() => {
     if (checkingAuth) return;
+    const signedOut = previousUid.current !== null && !identity;
+    previousUid.current = identity?.uid ?? null;
+    if (signedOut) {
+      // Signing out ends access on the server, but whatever the page already
+      // loaded would otherwise stay on screen: the open chat, its citations,
+      // and any passage from a private upload. Clear it so the next person at
+      // this computer starts from an empty guest session.
+      setConversations([]);
+      setActiveSources([]);
+      setPassageViewer(null);
+      setEditingMessageId(null);
+      setEditedQuestion('');
+      setQuestion('');
+    }
     if (identity) {
       void refreshConversationHistory(true);
     } else {

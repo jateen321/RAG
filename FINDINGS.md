@@ -1914,7 +1914,7 @@ signed in through the browser pane):
 `NEXT_PUBLIC_FIREBASE_*` lines in `frontend/.env.local`. The downloaded service-account key was
 `-rw-r--r--` (readable by every account on the Mac) and was changed to `600`.
 
-🟢 **Sign-out left the last chat visible (cause verified; fix not yet checked in the browser):**
+🟢 **Sign-out left the last chat visible (cause and fix verified):**
 after sign-out the page kept showing the open conversation, its citations, and any open passage
 until a reload or "New chat". Server access had ended: the question asked right after `POST
 /auth/logout` returned 200 as a guest and was **not** saved (the newest saved exchange is from
@@ -1922,7 +1922,9 @@ until a reload or "New chat". Server access had ended: the question asked right 
 effect in `chat-workspace.tsx` cleared the history list and modes but never `conversations`,
 `activeSources`, or `passageViewer`, which can hold passages from private uploads. The fix clears
 them on the signed-in → signed-out transition only, so a guest's in-tab chat is never wiped.
-⚪ *Pending:* sign in, open a chat, sign out, and confirm the page empties.
+🟢 *Verified in the browser:* the server log shows `POST /auth/session` 200, then
+`GET /conversations/<id>` 200 (a saved chat opened), then `POST /auth/logout` 204; afterwards
+the page showed 0 messages, the empty welcome view, "Guest session", and `/auth/me` 401.
 
 🟢 **"Port 8000 is already occupied" after stopping the dev server: `dev.py` orphans its children.**
 `dev.py` starts uvicorn (reloader + worker, both holding the `:8000` socket) and `npm run dev`
