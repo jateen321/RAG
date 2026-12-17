@@ -48,6 +48,12 @@ ABSENCE_TERMS = {
     "unans-15-en": ["Hindu Succession", "Succession Act", "उत्तराधिकार अधिनियम"],
     "unans-16-hi": ["क्लिनिकल ट्रायल", "clinical trial"],
     "unans-17-en": ["Article 370", "अनुच्छेद 370", "abrogation"],
+    # Batch 4. "calorie"/"कैलोरी" alone are NOT absent (8 chunks, one a
+    # food-labelling passage naming skim milk), so the terms are milk-specific.
+    "unans-18-en": ["toll tax", "toll plaza", "टोल टैक्स", "टोल प्लाजा"],
+    "unans-19-hi": ["net profit", "शुद्ध लाभ"],
+    "unans-20-en": ["calories in milk", "दूध में कैलोरी", "glass of milk"],
+    "unans-21-hi": ["carbon dating", "कार्बन डेटिंग", "radiocarbon"],
 }
 
 

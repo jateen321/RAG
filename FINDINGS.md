@@ -2144,3 +2144,38 @@ expected 23,387). Not a shared-id hazard: each title has its own `document_id`, 
 cannot remove the other. Not URL encoding either: the exact stored names, encoded as the app does,
 reach `remove_document` unchanged through the real route (TestClient, delete mocked). Cause
 unknown; the server log of that session was not reachable.
+
+## 75. Eval set reaches 102 questions over 34 documents (2026-12-17)
+
+Batch 4, same method as §71 (question first, evidence second), drafted from document and video
+titles plus `CIL.pdf` page 1 to learn its subject. Index at the time: 23,444 chunks, 65 documents.
+
+🟢 **30 added → 102 total**: 56 hi / 46 en; 70 factual, 11 interpretive, 21 unanswerable;
+20 easy, 61 hard. Documents covered: **16 → 34**; YouTube videos with a question: 2 → 14.
+`verify_questions.py` **102 / 102** on the first run; `check_leakage.py` flags **0 of the 25 new
+hard questions** (its 4 hard-tier leaks are the pre-existing ones from §71).
+
+🟢 **Survival: 26 of 31 answerable drafts (84%)**; 2 more were excluded because their videos are
+still indexed twice (§73). Dropped for lack of an answering passage, not reshaped:
+| draft | why |
+|---|---|
+| yt-05 (easiest milk) | "हल्का… जल्दी पचेगा" refers to "this milk" without naming the animal |
+| yt-09 (living in the present) | only the closing line matches; no method is given |
+| yt-12 (epigastric pain) | auto-captions too garbled to name a treatment (`तू रब्बा हुआ मेरे को`) |
+| yt-14 (Jwala ji) | the vlog never says what is worshipped there |
+| dhs-02 (penance for liquor) | the liquor passages are about rebirth; the penance section is only in the contents |
+Dharma Sastra has now failed question-first on 2 of 3 drafts: its 19th-century translation
+vocabulary rarely matches a modern question's words.
+
+🟢 **Three traps caught on the way.** (1) The first probe found evidence in `CIL.pdf` and
+`027. Bhagya…` copies that had since been **deleted** (§74); evidence was re-found in the kept
+`data/` copies, whose OCR text differs. (2) "calorie"/"कैलोरी" appear in 8 chunks, one of them a
+food-labelling passage naming skim milk, so a bare-word absence check would have failed
+`unans-20`; its terms are milk-specific. (3) `cil-02-en` names its own source ("Coal India"), so it
+is tiered **easy**, and "coal india" is now a leakage stem.
+
+⚪ **Tagged but not yet scored as multi-passage:** `yt-16-hi` (8 practices), `yt-19-hi` (list of
+signs), `maha17-01-en` (who fell, and why: two passages), and the multi-document `bhagya-01-hi`
+(two books). `evaluate.py` still counts one retrieved chunk as a full hit (§ batch-4 discussion);
+an evidence-recall metric is proposed, not built.
+⚪ **Not yet run:** `evaluate.py` on any of the 44 questions added today (about 44 embedding requests).

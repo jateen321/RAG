@@ -27,6 +27,7 @@ SOURCE_STEMS = [
     "उपनिषद", "upanishad", "मनुस्मृति", "manusmriti", "dharma sastra",
     "धर्मशास्त्र", "चाणक्य", "chanakya", "चिकित्सा",
     "chetan bhagat", "gurcharan", "making india awesome", "difficulty of being good",
+    "coal india", "कोल इंडिया",
 ]
 
 _DEV = re.compile(r"[ऀ-ॿ]")

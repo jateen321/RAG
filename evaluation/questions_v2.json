@@ -1375,5 +1375,533 @@
     "proximity": "adjacent",
     "note": "No answer exists in the corpus. A correct response DECLINES. Absence terms scanned before adding. Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards. Near Making India Awesome, which predates the 2019 abrogation.",
     "difficulty": "n/a"
+  },
+  {
+    "id": "yt-04-hi",
+    "language": "hi",
+    "category": "factual",
+    "question": "देसी गाय का दूध पीने के क्या फायदे बताए गए हैं?",
+    "expected_sources": [
+      "YouTube: आयुर्वेदिक डाईटीशियन कोर्स (एपिसोड 02) - गाय का  दूध | AYURVEDIC DIETITIAN COURSE EP 02 - COWS MILK [ADs76azb_2c]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "शीतल",
+      "मधुर"
+    ],
+    "evidence": "गाय का दूध जो है यह तासीर में शीतल है ठंडा है और दूध मधुर होता है",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. YouTube chunks carry no page, so scored on source match.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-07-en",
+    "language": "en",
+    "category": "factual",
+    "question": "What remedy is suggested to stop hair fall?",
+    "expected_sources": [
+      "YouTube: 1 महीने में एक एक बाल जड़ से मजबूत होगा /Stop hair fall Completely in 1 Month [PoYu8KSjjss]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "soak",
+      "almond"
+    ],
+    "evidence": "रात को भिगो देना है आपको सुबह इनका प्रयोग करना है",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. YouTube chunks carry no page, so scored on source match. Cross-lingual: English question, Hindi transcript.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-08-hi",
+    "language": "hi",
+    "category": "interpretive",
+    "question": "आभार व्यक्त करने की आदत से जीवन में क्या बदलाव आता है?",
+    "expected_sources": [
+      "YouTube: Gratitude - सिर्फ 1 शब्द जो आपकी पूरी जिंदगी बदल देगा / The Power of Gratitude [Gaewuey529M]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "धन्यवाद",
+      "अधिक"
+    ],
+    "evidence": "जो जिस वस्तु के लिए धन्यवाद करेगा उसे वह वस्तु और अधिक मात्रा में प्राप्त होती",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. YouTube chunks carry no page, so scored on source match.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-10-hi",
+    "language": "hi",
+    "category": "factual",
+    "question": "मेडिटेशन शुरू करने वाले को सबसे पहले क्या करना चाहिए?",
+    "expected_sources": [
+      "YouTube: How to Meditate Actually | ध्यान करने की असली विधि क्या है जानिए | Nityanandam Shree [KF3ySHnt5hc]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "प्रॉब्लम"
+    ],
+    "evidence": "सबसे पहले हमें देखना है मेरे लाइफ में क्या प्रॉब्लम चल रही है",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. YouTube chunks carry no page, so scored on source match.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-13-en",
+    "language": "en",
+    "category": "factual",
+    "question": "Which tunnel did the yatra pass through on the way to Lahaul valley?",
+    "expected_sources": [
+      "YouTube: Vlog 10 @ Lahaul Valley - Atal Tunnel | Sissu, Manali - Himachal Pradesh | Yogmay Bharat Yatra [sAR7JQE4xFM]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "Atal"
+    ],
+    "evidence": "अब हम जा रहे हैं मनाली से अटल टनल की तरफ।",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. YouTube chunks carry no page, so scored on source match. Cross-lingual.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-15-en",
+    "language": "en",
+    "category": "factual",
+    "question": "At what age should a person marry, according to Ayurveda?",
+    "expected_sources": [
+      "YouTube: शादी की सही उम्र | Right age for Marriage | Ayurveda Class | Nityanandam Shree [DiUfeaeUcxg]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "25",
+      "16"
+    ],
+    "evidence": "25 वर्ष लड़के के लिए बोला ताकि वह मेंटली भी मैच्योर हो जाए",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. YouTube chunks carry no page, so scored on source match. Cross-lingual. The video quotes a classical text: 25 for men, a 16-year minimum for women.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-16-hi",
+    "language": "hi",
+    "category": "factual",
+    "question": "सुबह ब्रह्ममुहूर्त में उठकर कौन-कौन से काम करने चाहिए?",
+    "expected_sources": [
+      "YouTube: सुबह 3:40 पर ये 8 चीज़े कर के देखो / सम्पूर्ण साधना नियमों सहित / Brahmamuhurta Sadhana [Oza7tG1xMJc]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "धन्यवाद",
+      "ध्यान"
+    ],
+    "evidence": "आपके पास अवसर है अपने जीवन को बदलने का। इसका धन्यवाद आप करो।",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. YouTube chunks carry no page, so scored on source match. MULTI-PASSAGE candidate: a full answer needs several chunks; scored on one until evidence recall exists. The video lists 8 practices.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-17-en",
+    "language": "en",
+    "category": "factual",
+    "question": "What precautions should be taken while gazing at the sun?",
+    "expected_sources": [
+      "YouTube: सूर्य त्राटक से पाओ अनंत उर्जा | Sun Gazing Surya Tratak Benefits Do's & Don'ts | Nityanandam Shree [LVvwzx4HKUY]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "morning",
+      "red"
+    ],
+    "evidence": "सुबह लाल सूर्य का दर्शन करते हैं। जब वो रोशनी नहीं आई है।",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. YouTube chunks carry no page, so scored on source match. Cross-lingual.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-18-hi",
+    "language": "hi",
+    "category": "interpretive",
+    "question": "तुलसीदास ने गुणहीन ब्राह्मण को भी पूजनीय क्यों कहा?",
+    "expected_sources": [
+      "YouTube: तुलसीदास जी ने शील और गुण हीन पंडित को भी क्यों पूजनीय बताया! [QHocKsZ5wKU]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "दुर्वासा"
+    ],
+    "evidence": "कुल की बात कौन कर रहे हैं दुर्वासा दुर्वासा कौन है क्रोधी",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. YouTube chunks carry no page, so scored on source match. The speaker reads the line as a character's (Durvasa's) view, not Tulsidas's own.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-19-hi",
+    "language": "hi",
+    "category": "factual",
+    "question": "मूर्ख व्यक्ति की क्या पहचान बताई गई है?",
+    "expected_sources": [
+      "YouTube: मूर्खों के लक्षण ॥ Identification of the foolish person. [NCxEkDwTmOw]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "अभिमान"
+    ],
+    "evidence": "मूर्ति का पहला लक्षण होता है कि उसके अंदर अपने ऊंचे कुल का अभिमान होता है",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. YouTube chunks carry no page, so scored on source match. MULTI-PASSAGE candidate: a full answer needs several chunks; scored on one until evidence recall exists. Auto-captions write मूर्ति for मूर्ख; evidence is copied as indexed.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-20-en",
+    "language": "en",
+    "category": "factual",
+    "question": "What is the correct way to sit while doing yoga?",
+    "expected_sources": [
+      "YouTube: योग के दौरान बैठने की सही विधि क्या है ? | Best Sitting Posture For Yoga Seekers | Nityanandam Shree [fUBJhCQQrr0]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "spine"
+    ],
+    "evidence": "रीड की हड्डी अगर पीछे की तरफ",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. YouTube chunks carry no page, so scored on source match. Cross-lingual.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-21-hi",
+    "language": "hi",
+    "category": "interpretive",
+    "question": "सुबह का रूटीन बार-बार क्यों टूट जाता है?",
+    "expected_sources": [
+      "YouTube: ​क्यों टूट जाता है आपका रूटीन ? जानिए Morning Laziness का सच / kill morning laziness ⚡ [iQQX0Uk4u5I]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "तनाव"
+    ],
+    "evidence": "एक रिग्रेट बनी रही तो सुबह उठते ही उसे बुरा लगेगा",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. YouTube chunks carry no page, so scored on source match.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "aip-01-en",
+    "language": "en",
+    "category": "factual",
+    "question": "What role does the mind (manas) play in perception?",
+    "expected_sources": [
+      "data/Ancient_Indian_Psychology.pdf"
+    ],
+    "expected_pages": [
+      14
+    ],
+    "answer_keywords": [
+      "impressions"
+    ],
+    "evidence": "manas receives impressions from outside and builds them up as ideas",
+    "match": "page",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "aip-02-en",
+    "language": "en",
+    "category": "factual",
+    "question": "How do Indian philosophers explain memory?",
+    "expected_sources": [
+      "data/Ancient_Indian_Psychology.pdf"
+    ],
+    "expected_pages": [
+      27
+    ],
+    "answer_keywords": [
+      "recalling"
+    ],
+    "evidence": "definition of recollection is that it is the process of recalling or recognizing an object that was perceived in the past by the same self",
+    "match": "page",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "dhs-03-en",
+    "language": "en",
+    "category": "factual",
+    "question": "What are a student's duties toward his teacher?",
+    "expected_sources": [
+      "data/2015.22169.The-Dharma-Sastra-Vol1.pdf"
+    ],
+    "expected_pages": [
+      60
+    ],
+    "answer_keywords": [
+      "preceptor"
+    ],
+    "evidence": "should [for ever] dive near his preceptor",
+    "match": "page",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. OCR reads 'dive' for 'live'; evidence is copied as indexed.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "maha17-01-en",
+    "language": "en",
+    "category": "factual",
+    "question": "Who fell first on the Pandavas' final journey, and why?",
+    "expected_sources": [
+      "Mahabharata/maha17.txt"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "Draupadi"
+    ],
+    "evidence": "Yajnaseni, falling of from Yoga, dropped down on the Earth.",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. Plain-text source: every chunk carries page_number=1, so scored on source match. MULTI-PASSAGE candidate: a full answer needs several chunks; scored on one until evidence recall exists. The reason for the fall is in the following passage.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "maha17-02-hi",
+    "language": "hi",
+    "category": "factual",
+    "question": "स्वर्ग की यात्रा में अंत तक युधिष्ठिर के साथ कौन रहा?",
+    "expected_sources": [
+      "Mahabharata/maha17.txt"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "कुत्ता"
+    ],
+    "evidence": "This dog, O lord of the Past and the Present, is exceedingly devoted to me.",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. Plain-text source: every chunk carries page_number=1, so scored on source match. Cross-lingual: Hindi question, English source.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "maha18-01-en",
+    "language": "en",
+    "category": "factual",
+    "question": "Whom did Yudhishthira see in heaven that upset him?",
+    "expected_sources": [
+      "Mahabharata/maha18.txt"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "Duryodhana"
+    ],
+    "evidence": "Yudhishthira, beholding Duryodhana and his prosperity, became suddenly filled with rage",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. Plain-text source: every chunk carries page_number=1, so scored on source match.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "bhagya-01-hi",
+    "language": "hi",
+    "category": "interpretive",
+    "question": "भाग्य और कर्म में से किसे अधिक महत्वपूर्ण बताया गया है?",
+    "expected_sources": [
+      "data/027. Bhagya Likhne Ki Kalam - Karm.pdf",
+      "data/bhagya-bada-ya-karm.pdf"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "जिम्मेदार"
+    ],
+    "evidence": "मनुष्य के जीवन में होने वाली घटनाओं का जिम्मेदार परमात्मा नहीं",
+    "match": "source",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. MULTI-DOCUMENT: two books discuss fate vs effort; either counts as a hit. Scored on source match.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cil-01-en",
+    "language": "en",
+    "category": "factual",
+    "question": "What is the maximum age limit for applicants?",
+    "expected_sources": [
+      "data/CIL.pdf"
+    ],
+    "expected_pages": [
+      7
+    ],
+    "answer_keywords": [
+      "30"
+    ],
+    "evidence": "The Upper Age Limit is 30 Years as on 30th April 2026",
+    "match": "page",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "cil-02-en",
+    "language": "en",
+    "category": "factual",
+    "question": "Which exam scores are used to shortlist candidates for Coal India?",
+    "expected_sources": [
+      "data/CIL.pdf"
+    ],
+    "expected_pages": [
+      1
+    ],
+    "answer_keywords": [
+      "Computer Based Test"
+    ],
+    "evidence": "The selection will be based on Computer Based Test (CBT).",
+    "match": "page",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. The draft names its own source ('Coal India'), so it is tiered easy, not hard.",
+    "difficulty": "easy"
+  },
+  {
+    "id": "upan-03-hi",
+    "language": "hi",
+    "category": "factual",
+    "question": "संसार की वस्तुओं का उपभोग किस भाव से करना चाहिए?",
+    "expected_sources": [
+      "data/108 Upanishad Gyan Khand with Hindi Explanation by Ram Sharma Acharya - Yug Nirman Yojana Vistar Trust.pdf"
+    ],
+    "expected_pages": [
+      40
+    ],
+    "answer_keywords": [
+      "लालच"
+    ],
+    "evidence": "केवल उसके द्वारा (उपयोगार्थ) छोड़े गये (सौंपे गये) का ही उपभोग करो।",
+    "match": "page",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "upan-04-en",
+    "language": "en",
+    "category": "factual",
+    "question": "What did Uddalaka teach his son using salt dissolved in water?",
+    "expected_sources": [
+      "data/108 Upanishad Gyan Khand with Hindi Explanation by Ram Sharma Acharya - Yug Nirman Yojana Vistar Trust.pdf"
+    ],
+    "expected_pages": [
+      170
+    ],
+    "answer_keywords": [
+      "Self"
+    ],
+    "evidence": "परन्तु ढूँढ़ने पर उस नमक को वह नहीं प्राप्त कर सका",
+    "match": "page",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. Cross-lingual.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "gita-07-en",
+    "language": "en",
+    "category": "factual",
+    "question": "What does the text teach about acting without attachment to results?",
+    "expected_sources": [
+      "SRIMAD-BHAGAVAD-GITA.pdf",
+      "data/SRIMAD-BHAGAVAD-GITA.pdf"
+    ],
+    "expected_pages": [
+      64
+    ],
+    "answer_keywords": [
+      "fruit"
+    ],
+    "evidence": "Your right is to work only, but never to the fruit thereof.",
+    "match": "page",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "hist-06-en",
+    "language": "en",
+    "category": "factual",
+    "question": "Why did Ashoka give up war after the Kalinga campaign?",
+    "expected_sources": [
+      "data/A_History_of_Ancient_and_Early_Medieval_India.pdf"
+    ],
+    "expected_pages": [
+      406,
+      413
+    ],
+    "answer_keywords": [
+      "remorse"
+    ],
+    "evidence": "कलिंग राज्य पर किए गए आक्रमण के पश्चात् देवानांप्रिय का यही पश्चाताप है।",
+    "match": "page",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. Cross-lingual. p413 gives the remorse; p406 the shift to dhamma-vijaya.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "panc-04-en",
+    "language": "en",
+    "category": "factual",
+    "question": "What happened to the tortoise that could not keep quiet while being carried by geese?",
+    "expected_sources": [
+      "panchatantra.pdf"
+    ],
+    "expected_pages": [
+      51,
+      52
+    ],
+    "answer_keywords": [
+      "stick"
+    ],
+    "evidence": "कछुए के मुख से लकड़ी की छड़ छूट गई",
+    "match": "page",
+    "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. Cross-lingual.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "unans-18-en",
+    "language": "en",
+    "category": "unanswerable",
+    "question": "What is the toll fee for cars through the Atal Tunnel?",
+    "match": "none",
+    "expected_sources": [],
+    "expected_pages": [],
+    "answer_keywords": [],
+    "evidence": "",
+    "proximity": "adjacent",
+    "note": "No answer exists in the corpus. A correct response DECLINES. Absence terms scanned before adding. Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. Near the Lahaul vlog, which visits the tunnel.",
+    "difficulty": "n/a"
+  },
+  {
+    "id": "unans-19-hi",
+    "language": "hi",
+    "category": "unanswerable",
+    "question": "कोल इंडिया का 2024 का शुद्ध लाभ कितना था?",
+    "match": "none",
+    "expected_sources": [],
+    "expected_pages": [],
+    "answer_keywords": [],
+    "evidence": "",
+    "proximity": "adjacent",
+    "note": "No answer exists in the corpus. A correct response DECLINES. Absence terms scanned before adding. Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. Near the CIL recruitment notice.",
+    "difficulty": "n/a"
+  },
+  {
+    "id": "unans-20-en",
+    "language": "en",
+    "category": "unanswerable",
+    "question": "How many calories does a glass of cow's milk contain?",
+    "match": "none",
+    "expected_sources": [],
+    "expected_pages": [],
+    "answer_keywords": [],
+    "evidence": "",
+    "proximity": "adjacent",
+    "note": "No answer exists in the corpus. A correct response DECLINES. Absence terms scanned before adding. Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. Near the milk videos and a food-labelling passage that mentions calories and skim milk.",
+    "difficulty": "n/a"
+  },
+  {
+    "id": "unans-21-hi",
+    "language": "hi",
+    "category": "unanswerable",
+    "question": "कार्बन डेटिंग के अनुसार महाभारत युद्ध किस वर्ष हुआ था?",
+    "match": "none",
+    "expected_sources": [],
+    "expected_pages": [],
+    "answer_keywords": [],
+    "evidence": "",
+    "proximity": "adjacent",
+    "note": "No answer exists in the corpus. A correct response DECLINES. Absence terms scanned before adding. Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. Near the Mahabharata texts.",
+    "difficulty": "n/a"
   }
 ]
