@@ -1953,3 +1953,49 @@ This matches the earlier "stopped by the app 1 h 34 min ago" message followed by
 after `SIGTERM` (state `U`), during which the reloader kept `:8000`, so a quick restart also fails.
 ⚪ *Planned fix:* a pipe-based watchdog that stops both process groups when `dev.py` dies for any
 reason (`PR_SET_PDEATHSIG` is Linux-only, so it cannot be used on macOS).
+
+## 71. Question-first eval batch: 58 → 72 questions; Chanakya Niti is indexed as unreadable text (2026-12-17)
+
+Corpus at time of writing: **23,623 chunks, 69 documents** (local `chroma_db`, `hindi_textbook`).
+The 58-question set covered 9 of them; nine large documents had **no** questions (Upanishads 2,345
+chunks, Dharma Sastra 1,500, maha08 1,421, Manusmriti 1,030, Chanakya Niti 997, maha09 930,
+Difficulty of Being Good 560, Making India Awesome 471, Upayogi-Chikitsa 395), about 40% of the index.
+
+🟢 **Method: question first, evidence second.** §10 and §12 showed that questions written from a
+passage leak that passage's words. This batch reverses the order: 18 questions were drafted from
+what each book is known to cover, before any search; evidence was then looked up in the indexed
+chunk text. A question with no evidence was **dropped, not reshaped** to fit a passage.
+Result: **14 of 18 kept** (11 answerable, all `hard`; 3 unanswerable, all `adjacent`).
+`verify_questions.py`: **72 / 72 ok**. `check_leakage.py`: **0 of the 11 new questions leak**.
+
+| dropped draft | why |
+|---|---|
+| chan-01-hi, chan-02-en | Chanakya Niti text is unreadable (below) |
+| dhs-01-en (who is barred from a shraddha) | no passage answers it; 5 phrasings searched |
+| yt-04-en (HIIT results) | the "15 Minutes of Daily HIIT" video is about pranayama; the title is clickbait |
+
+One kept question, `yt-03-hi`, was **reworded after** seeing the evidence (the video gives no 7-day
+method; it says which diseases respond in 7 days). Its `note` says so; read its score with that in mind.
+
+🔴 **Chanakya Niti is indexed as unreadable text: 995 of 997 chunks.** `extraction_method` is
+`direct`: PyMuPDF read the PDF's text layer, which uses a legacy (non-Unicode) Hindi font, so
+`ȱवÖणु`-style characters were stored instead of Devanagari. OCR never ran, because text *looked*
+present. A scan for Latin-1/Latin-Extended characters (≥5 per chunk) found it; Dharma Sastra's 322
+hits there were a false positive (accented transliteration such as `S'ráddha`, which reads fine).
+Retrieval over this book cannot work, and no eval question can measure it until it is re-extracted
+with OCR. ⚪ *Planned:* a garble check in the indexer that falls back to OCR.
+
+🔴 **Manusmriti is partly mis-mapped by the same mechanism, but more subtly**: `तििाह` for `विवाह`,
+`िणों` for `वर्णों`. The scan above misses it (all characters are Devanagari). Two questions
+(`manu-01-hi`, `manu-02-en`) keep the damaged text as evidence, so they measure retrieval over
+degraded text on purpose. Unmeasured: how many other `direct` PDFs have this quieter form.
+
+🔴 **`check_leakage.py` already failed before this batch:** 4 hard questions added after §12 leak
+(`gita-04-hi-hard` names गीता, `hist-05-hi-hard` names अर्थशास्त्र, `arth-05-hi-hard` names कौटिल्य
+and 3 keywords, `psych-01-en-hard` repeats 4 keywords). They were flagged by stems and tokens
+that predate this change. Not fixed here.
+
+⚪ The checkers were extended for the new books: `ABSENCE_TERMS` for `unans-15..17`, and source
+stems (Upanishad, Manusmriti, Karna/Shalya Parva, Chanakya, Chetan Bhagat, …) in `check_leakage.py`.
+⚪ **Not yet run:** `evaluate.py` on the new questions. Each question costs one embedding request
+against the free-tier daily cap (§68); a 14-question subset run is the cheap first measurement.

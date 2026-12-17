@@ -43,6 +43,11 @@ ABSENCE_TERMS = {
     "unans-12-en": ["insulin", "इंसुलिन"],
     "unans-13-hi": ["ब्लॉकचेन", "blockchain"],
     "unans-14-en": ["मौसम पूर्वानुमान", "imd forecast"],
+    # Batch 3 (2026-12-17): deliberately adjacent to indexed books, to test
+    # that topic overlap alone does not make a question answerable.
+    "unans-15-en": ["Hindu Succession", "Succession Act", "उत्तराधिकार अधिनियम"],
+    "unans-16-hi": ["क्लिनिकल ट्रायल", "clinical trial"],
+    "unans-17-en": ["Article 370", "अनुच्छेद 370", "abrogation"],
 }
 
 

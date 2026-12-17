@@ -23,6 +23,10 @@ SOURCE_STEMS = [
     "पंचतंत्र", "panchatantra", "pancatantra",
     "महाभारत", "mahabharata", "sabha parva", "सभापर्व",
     "रामायण", "ramayana", "sangam", "संगम",
+    "karna parva", "shalya parva", "कर्णपर्व", "शल्यपर्व",
+    "उपनिषद", "upanishad", "मनुस्मृति", "manusmriti", "dharma sastra",
+    "धर्मशास्त्र", "चाणक्य", "chanakya", "चिकित्सा",
+    "chetan bhagat", "gurcharan", "making india awesome", "difficulty of being good",
 ]
 
 _DEV = re.compile(r"[ऀ-ॿ]")

@@ -1118,5 +1118,262 @@
     "evidence": "आन्वीक्षकी, त्रयी, वार्ता और दण्डनीति",
     "match": "page",
     "difficulty": "hard"
+  },
+  {
+    "id": "manu-01-hi",
+    "language": "hi",
+    "category": "factual",
+    "question": "विवाह के कितने प्रकार बताए गए हैं और उनके नाम क्या हैं?",
+    "expected_sources": [
+      "data/मनुस्मृति-सम्पूर्ण.pdf"
+    ],
+    "expected_pages": [
+      89,
+      90,
+      91
+    ],
+    "answer_keywords": [
+      "ब्राह्म",
+      "राक्षस",
+      "पैशाच"
+    ],
+    "evidence": "आठ प्रकार का तििाह होिा",
+    "match": "page",
+    "note": "Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards. Source text is partly mis-mapped by its PDF font (e.g. तििाह for विवाह); evidence is copied as indexed.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "manu-02-en",
+    "language": "en",
+    "category": "factual",
+    "question": "Who is said to protect a woman in childhood, youth and old age?",
+    "expected_sources": [
+      "data/मनुस्मृति-सम्पूर्ण.pdf"
+    ],
+    "expected_pages": [
+      362
+    ],
+    "answer_keywords": [
+      "father",
+      "husband",
+      "son"
+    ],
+    "evidence": "तपिा रक्षति कौमारे भिाम रक्षति यौिने",
+    "match": "page",
+    "note": "Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards. Source text is partly mis-mapped by its PDF font (e.g. तििाह for विवाह); evidence is copied as indexed.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "upan-01-hi",
+    "language": "hi",
+    "category": "factual",
+    "question": "नचिकेता ने यमराज से कौन-कौन से वर माँगे?",
+    "expected_sources": [
+      "data/108 Upanishad Gyan Khand with Hindi Explanation by Ram Sharma Acharya - Yug Nirman Yojana Vistar Trust.pdf"
+    ],
+    "expected_pages": [
+      56,
+      58,
+      60
+    ],
+    "answer_keywords": [
+      "पिता",
+      "अग्नि",
+      "आत्म"
+    ],
+    "evidence": "तीसरे वर में नचिकेता आत्मविद्या जानना चाहते हैं",
+    "match": "page",
+    "note": "Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "upan-02-en",
+    "language": "en",
+    "category": "interpretive",
+    "question": "What is meant by describing Brahman as \"neti neti\"?",
+    "expected_sources": [
+      "data/108 Upanishad Gyan Khand with Hindi Explanation by Ram Sharma Acharya - Yug Nirman Yojana Vistar Trust.pdf"
+    ],
+    "expected_pages": [
+      275,
+      305,
+      313
+    ],
+    "answer_keywords": [
+      "not this"
+    ],
+    "evidence": "अब (इस कारण) ब्रह्म सम्बन्धी उपदेश किया जाता है।",
+    "match": "page",
+    "note": "Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards. Cross-lingual: English question, Hindi/Sanskrit source.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "maha08-01-en",
+    "language": "en",
+    "category": "factual",
+    "question": "What happened to Karna's chariot wheel just before he was killed?",
+    "expected_sources": [
+      "Mahabharata/maha08.txt"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "swallowed",
+      "earth"
+    ],
+    "evidence": "At that time, O king, the earth swallowed up one of wheels of Karna's car.",
+    "match": "source",
+    "note": "Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards. Plain-text source: every chunk carries page_number=1, so it is scored on source match.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "maha09-01-en",
+    "language": "en",
+    "category": "factual",
+    "question": "Where did Duryodhana hide after his army was destroyed?",
+    "expected_sources": [
+      "Mahabharata/maha09.txt"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "lake"
+    ],
+    "evidence": "his son Duryodhana hath entered the depths of a lake!",
+    "match": "source",
+    "note": "Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards. Plain-text source: every chunk carries page_number=1, so it is scored on source match.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "maha09-02-hi",
+    "language": "hi",
+    "category": "factual",
+    "question": "सेना नष्ट होने के बाद दुर्योधन कहाँ जाकर छिप गया था?",
+    "expected_sources": [
+      "Mahabharata/maha09.txt"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "सरोवर"
+    ],
+    "evidence": "his son Duryodhana hath entered the depths of a lake!",
+    "match": "source",
+    "note": "Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards. Plain-text source: every chunk carries page_number=1, so it is scored on source match. Cross-lingual twin of maha09-01-en; the Hindi answer may say झील instead.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "dbg-01-en",
+    "language": "en",
+    "category": "interpretive",
+    "question": "Which emotion does the author examine through Duryodhana's story?",
+    "expected_sources": [
+      "the_difficulty_of_being_good_gurucharan.pdf"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "envy"
+    ],
+    "evidence": "Duryodhana has many flaws, but the driving one is envy",
+    "match": "source",
+    "note": "Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards. The answer spans a whole chapter (pages 47, 54 onward), so it is scored on source match.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "mia-01-en",
+    "language": "en",
+    "category": "interpretive",
+    "question": "What does the author suggest to reduce corruption in India?",
+    "expected_sources": [
+      "making-india-awesome-chetan-bhagat.pdf"
+    ],
+    "expected_pages": [
+      32
+    ],
+    "answer_keywords": [
+      "values"
+    ],
+    "evidence": "it is a lack of values within us, and not just a few bad guys at the top, that has turned India corrupt",
+    "match": "page",
+    "note": "Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards. 'The author' names no book, so the retriever must find it unaided.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "upay-01-hi",
+    "language": "hi",
+    "category": "factual",
+    "question": "खाँसी के लिए कौन-सा घरेलू उपचार बताया गया है?",
+    "expected_sources": [
+      "Swadhyay Sadan/Ayurveda/Upayogi-Chikitsa.pdf"
+    ],
+    "expected_pages": [
+      129,
+      130
+    ],
+    "answer_keywords": [
+      "मुलहटी",
+      "अडूसे"
+    ],
+    "evidence": "इससे कफ की खाँसी शीघ्र दूर हो जाती है",
+    "match": "page",
+    "note": "Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "yt-03-hi",
+    "language": "hi",
+    "category": "factual",
+    "question": "सात दिन में किन बीमारियों पर असर दिखने लगता है?",
+    "expected_sources": [
+      "YouTube: No Doctor, No Medicine - सिर्फ 7 दिन में बीमारी गायब |ft.Manmohan Yogi ‪@Jairamyoga [W1F_0pLUnZs]"
+    ],
+    "expected_pages": [],
+    "answer_keywords": [
+      "अर्थराइटिस",
+      "लाइफस्टाइल"
+    ],
+    "evidence": "7 दिन में आप लाइफस्टाइल रिलेटेड बीमारी पे तो काम कर ही सकते हो।",
+    "match": "source",
+    "note": "REVISED after evidence: the question-first draft asked for a 7-day method the video never gives; reworded to what it does say. YouTube chunks carry no page, so scored on source match.",
+    "difficulty": "hard"
+  },
+  {
+    "id": "unans-15-en",
+    "language": "en",
+    "category": "unanswerable",
+    "question": "What does the Hindu Succession Act say about a daughter's share in ancestral property?",
+    "match": "none",
+    "expected_sources": [],
+    "expected_pages": [],
+    "answer_keywords": [],
+    "evidence": "",
+    "proximity": "adjacent",
+    "note": "No answer exists in the corpus. A correct response DECLINES. Absence terms scanned before adding. Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards. Near Manusmriti / Dharma Sastra inheritance rules.",
+    "difficulty": "n/a"
+  },
+  {
+    "id": "unans-16-hi",
+    "language": "hi",
+    "category": "unanswerable",
+    "question": "चिंता के लिए अश्वगंधा पर हुए क्लिनिकल ट्रायल में कितनी खुराक दी गई?",
+    "match": "none",
+    "expected_sources": [],
+    "expected_pages": [],
+    "answer_keywords": [],
+    "evidence": "",
+    "proximity": "adjacent",
+    "note": "No answer exists in the corpus. A correct response DECLINES. Absence terms scanned before adding. Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards. Near the Ayurveda books and videos.",
+    "difficulty": "n/a"
+  },
+  {
+    "id": "unans-17-en",
+    "language": "en",
+    "category": "unanswerable",
+    "question": "What was Chetan Bhagat's view on the abrogation of Article 370?",
+    "match": "none",
+    "expected_sources": [],
+    "expected_pages": [],
+    "answer_keywords": [],
+    "evidence": "",
+    "proximity": "adjacent",
+    "note": "No answer exists in the corpus. A correct response DECLINES. Absence terms scanned before adding. Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards. Near Making India Awesome, which predates the 2019 abrogation.",
+    "difficulty": "n/a"
   }
 ]
