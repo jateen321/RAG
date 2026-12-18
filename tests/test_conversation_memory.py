@@ -192,6 +192,10 @@ class StoredHistoryTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.database = Path(self.temp.name) / "conversations.sqlite3"
         self.enterContext(patch.object(api, "CONVERSATION_DB_PATH", self.database))
+        # These tests own their rows as LOCAL_OWNER_ID. A developer's .env may set
+        # LEGACY_ADMIN_UID, which would migrate those rows to that UID on every
+        # connection and make the API answer 404; pin it off for isolation.
+        self.enterContext(patch.object(storage, "LEGACY_ADMIN_UID", ""))
         api.app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
             uid=storage.LOCAL_OWNER_ID, email="local@example.com", is_admin=True
         )
