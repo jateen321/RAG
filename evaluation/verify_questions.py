@@ -99,12 +99,19 @@ def main(path: str) -> int:
                 continue
             hits.append(_norm(doc))
 
-        if _norm(q["evidence"]) in " ".join(hits):
+        # Every sentence of a multi-passage evidence_set must be present, and
+        # inside ONE chunk: evaluate's evidence_recall matches chunk by chunk,
+        # so a sentence split across a chunk boundary would always score 0.
+        evidence = q.get("evidence_set") or [q["evidence"]]
+        missing = [e for e in evidence if not any(_norm(e) in h for h in hits)]
+        if not missing:
             ok += 1
-            print(f"[ OK ] {q['id']}: evidence found ({len(hits)} chunk(s), match={q['match']})")
+            print(f"[ OK ] {q['id']}: evidence found ({len(evidence)} sentence(s), "
+                  f"{len(hits)} chunk(s), match={q['match']})")
         else:
             fail += 1
-            print(f"[FAIL] {q['id']}: evidence NOT found ({len(hits)} candidate chunk(s))")
+            print(f"[FAIL] {q['id']}: {len(missing)} of {len(evidence)} evidence sentence(s) "
+                  f"not inside any one chunk ({len(hits)} candidate chunk(s)): {missing[0][:60]}")
 
     print(f"\nverified {ok} ok, {fail} failed, of {len(data)}")
     return 1 if fail else 0

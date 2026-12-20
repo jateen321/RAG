@@ -2263,3 +2263,27 @@ Niti chunk (p243, §72). The word *age* dominates the query embedding; "Manageme
 it hits would fit the question to the retriever (§77's rule, applied to wording).
 Hit rate unchanged at **0.953** (82 / 86). Candidates to try later on the *retriever* side: hybrid
 keyword + vector search (BM25 would match "Management Trainee" exactly), or query rewriting.
+
+## 79. Evidence recall: a chunk-level metric for multi-passage answers (2026-12-20)
+
+🟢 **What it measures.** `retrieval_hit` asks "did a right *page* come back?" and stops at the first
+one. `evidence_recall` asks "how much of the *answer* came back?": the share of a question's
+evidence sentences found inside the text of a retrieved chunk. A question may list several in an
+optional `evidence_set` (a list of practices, two halves of a story, two books); otherwise its single
+`evidence` is used, so every answerable question gets the metric. Summary adds
+`mean_evidence_recall`, `all_evidence_hit_rate`, and the same two for the multi-passage subset.
+No existing metric changes.
+
+🟢 **Validity precondition, checked before writing it:** chunk-by-chunk matching is only fair if each
+evidence sentence sits inside one chunk; a sentence split across a chunk boundary would always
+score 0. `verify_questions.py` could not see this, because it joins all of a page's chunks first.
+Checked all 86 answerable questions: **86 / 86 inside a single chunk.** The verifier now checks
+every `evidence_set` sentence and requires it inside one chunk (still 109 / 109).
+
+🟢 **Stricter than page match, on purpose:** it does not credit §77's `manu-02-en` rank-1 chunk
+(right page, verse 82, not the answering verse 84). Tests: 5 new in `tests/test_evaluate.py`,
+including that case; 17 / 17 pass.
+
+⚪ **Not yet used:** no question has an `evidence_set` yet, so `multi_passage_questions` is 0.
+Candidates tagged in §75: `yt-16-hi`, `yt-19-hi`, `maha17-01-en`, `bhagya-01-hi`; plus
+`upan-01-hi` (three boons, pp. 56/58/60) and `dhs-03-en` (pp. 264–265). Not yet run on real retrieval.

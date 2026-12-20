@@ -95,6 +95,37 @@ def expected_pages_for(question: dict, source: str) -> set:
     return set(question.get("expected_pages") or [])
 
 
+_WS = re.compile(r"\s+")
+
+
+def _evidence_set(question: dict) -> list[str]:
+    """Evidence sentences a complete answer needs.
+
+    ``evidence_set`` lists several when the answer is spread over passages
+    (a list of practices, two halves of a story, two books). Otherwise the
+    single ``evidence`` is used, so every answerable question gets the metric.
+    """
+    if question.get("evidence_set"):
+        return list(question["evidence_set"])
+    return [question["evidence"]] if question.get("evidence") else []
+
+
+def _evidence_recall(question: dict, chunks: list[dict]) -> tuple[int, int]:
+    """(found, total): evidence sentences contained in a retrieved chunk's text.
+
+    Chunk-level, so stricter than the page match behind retrieval_hit: a chunk
+    from the right page that holds a different passage does not count. Any
+    retrieved chunk counts, whatever its source, because an exact evidence
+    sentence found in another copy or book still puts the answer in context.
+    Valid only while each evidence sentence fits inside one chunk; checked for
+    all 86 answerable questions on 2026-12-20 (FINDINGS §79).
+    """
+    evidence = [_WS.sub(" ", e).strip() for e in _evidence_set(question)]
+    texts = [_WS.sub(" ", c.get("text") or "").strip() for c in chunks]
+    found = sum(any(e in t for t in texts) for e in evidence)
+    return found, len(evidence)
+
+
 def _has_expected_citation(answer: str, pages: list[int]) -> bool:
     for page in pages:
         pattern = rf"(?:page|पृष्ठ)\s*[:#-]?\s*{page}\b"
@@ -170,6 +201,7 @@ def evaluate(
         latency = time.perf_counter() - started_at
         total_latency += latency
         rank = _rank_expected_source(item, chunks)
+        evidence_found, evidence_total = _evidence_recall(item, chunks)
 
         row = {
             "id": item["id"],
@@ -179,6 +211,12 @@ def evaluate(
             "difficulty": item.get("difficulty", "n/a"),
             "retrieval_hit": None if unanswerable else rank is not None,
             "first_relevant_rank": rank,
+            # Share of the answer's evidence sentences inside retrieved chunks.
+            "evidence_recall": (
+                None if unanswerable or not evidence_total
+                else round(evidence_found / evidence_total, 4)
+            ),
+            "evidence_total": None if unanswerable else evidence_total,
             # Contamination metric. hit_rate/MRR stop at the FIRST correct chunk,
             # so they cannot see wrong-book chunks filling the other k-1 slots.
             # This counts how much of the top-k came from an expected document.
@@ -233,7 +271,8 @@ def evaluate(
                   f"(best_dist={row['best_distance']:.3f}, {latency:.3f}s)")
         else:
             print(f"{item['id']}: {'hit' if rank else 'miss'} (rank={rank}, "
-                  f"src_prec={row['source_precision']:.2f}, {latency:.3f}s)")
+                  f"src_prec={row['source_precision']:.2f}, "
+                  f"evidence={evidence_found}/{evidence_total}, {latency:.3f}s)")
 
     scored = [r for r in rows if r["category"] != "unanswerable"]
     unans = [r for r in rows if r["category"] == "unanswerable"]
@@ -257,6 +296,21 @@ def evaluate(
         ) if scored else None,
         "average_retrieval_latency_s": round(total_latency / len(rows), 3),
     }
+
+    # Evidence recall: the chunk-level check. hit_rate asks "did any right
+    # page come back?"; this asks "how much of the answer came back?", which
+    # is what matters when an answer is spread over several passages.
+    with_evidence = [r for r in scored if r["evidence_recall"] is not None]
+    multi = [r for r in with_evidence if r["evidence_total"] > 1]
+    for label, sub in (("", with_evidence), ("_multi", multi)):
+        if label:
+            summary["multi_passage_questions"] = len(sub)
+        summary[f"mean_evidence_recall{label}"] = (
+            round(sum(r["evidence_recall"] for r in sub) / len(sub), 4) if sub else None
+        )
+        summary[f"all_evidence_hit_rate{label}"] = (
+            round(sum(r["evidence_recall"] == 1 for r in sub) / len(sub), 4) if sub else None
+        )
 
     routes = sorted({r["route"] for r in rows})
     for route in routes:

@@ -107,6 +107,56 @@ class UnanswerableScoringTests(unittest.TestCase):
         self.assertIsNone(row["retrieval_hit"])
 
 
+def text_chunk(source, page, text):
+    return {"source": source, "page": page, "distance": 0.2, "text": text}
+
+
+class EvidenceRecallTests(unittest.TestCase):
+    def test_single_evidence_falls_back_to_the_evidence_field(self):
+        q = {"evidence": "a father should protect"}
+        self.assertEqual(E._evidence_set(q), ["a father should protect"])
+        self.assertEqual(E._evidence_set({"evidence": ""}), [])
+
+    def test_right_page_but_different_passage_does_not_count(self):
+        # The manu-02 case: page 66 came back, but its chunk is verse 82,
+        # not verse 84 that holds the answer. Page match says hit; this must not.
+        q = {"evidence": "(84) A father should protect"}
+        chunks = [text_chunk("B.pdf", 66, "(82) Women should keep the household")]
+        self.assertEqual(E._evidence_recall(q, chunks), (0, 1))
+
+    def test_partial_recall_counts_each_passage_once(self):
+        q = {"evidence_set": ["first fall", "second fall", "the reason"]}
+        chunks = [text_chunk("M.txt", 1, "... the first fall ..."),
+                  text_chunk("M.txt", 1, "... the first fall again, and the reason ...")]
+        self.assertEqual(E._evidence_recall(q, chunks), (2, 3))
+
+    def test_whitespace_differences_do_not_cause_a_miss(self):
+        q = {"evidence": "nor let your attachment be to inaction"}
+        chunks = [text_chunk("G.pdf", 65, "nor let your\nattachment  be to\tinaction.")]
+        self.assertEqual(E._evidence_recall(q, chunks), (1, 1))
+
+    def test_summary_reports_overall_and_multi_passage_subset(self):
+        _STORE.clear()
+        _STORE["single"] = [text_chunk("X.pdf", 7, "the answer is here")]
+        _STORE["multi"] = [text_chunk("Y.pdf", 1, "part one only")]
+        base = {"language": "en", "category": "factual", "match": "page",
+                "expected_pages": [7, 1], "answer_keywords": []}
+        dataset = [
+            {**base, "id": "s", "question": "single", "expected_sources": ["X.pdf"],
+             "evidence": "the answer is here"},
+            {**base, "id": "m", "question": "multi", "expected_sources": ["Y.pdf"],
+             "evidence": "part one", "evidence_set": ["part one", "part two"]},
+        ]
+        summary = E.evaluate(dataset, top_k=5)["summary"]
+        self.assertEqual(summary["mean_evidence_recall"], 0.75)   # (1.0 + 0.5) / 2
+        self.assertEqual(summary["all_evidence_hit_rate"], 0.5)
+        self.assertEqual(summary["multi_passage_questions"], 1)
+        self.assertEqual(summary["mean_evidence_recall_multi"], 0.5)
+        self.assertEqual(summary["all_evidence_hit_rate_multi"], 0.0)
+        # The page-level metric is untouched: both questions hit their page.
+        self.assertEqual(summary["retrieval_hit_rate"], 1.0)
+
+
 class RetrievalModeTests(unittest.TestCase):
     def test_pipeline_mode_uses_adaptive_retrieve_context(self):
         expected = [chunk("X.pdf", 7)]
