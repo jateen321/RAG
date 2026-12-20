@@ -2391,3 +2391,22 @@ top-5 probes (cached query vectors, no API calls): **100 of 109 would be expande
 22 unanswerable). So the app's "adaptive" route is in practice the full rewrite + rerank pipeline,
 with §24's ~4.5× latency on ~92% of questions. Which of the three conditions (distance ≤ 0.45,
 margin ≥ 0.05, source concentration ≥ 0.60) rejects most questions was not checked.
+
+## 83. Rewrite pipeline vs direct eval: decision rule, fixed before the run (2026-12-20)
+
+**Question:** is the rewrite + rerank pipeline, which the app runs on ~92% of questions (§82), worth its
+cost on the 109 set? **Setup:** `evaluate.py --retrieval-mode pipeline --top-k 5`, split into three
+parts so a quota failure loses one part; stderr kept so silent fallbacks ("Query rewriting failed",
+"Gemini reranking failed") are counted, and any question that fell back is re-run. Baseline: §81's
+direct run (`results_20261220_k5_direct_v2.json`, 82 / 86, MRR 0.862).
+
+**Main metric is hit@5 (first correct chunk at rank ≤ 5)**, because the pipeline returns 5–15 chunks
+and direct returns 5. Hit over the full selection is reported, not judged.
+
+**The pipeline is worth keeping as the app's main route only if all hold:**
+1. Question-first (42 scored): hit@5 at least **+2** over direct (direct 39).
+2. Original (44 scored): hit@5 loses at most **1** (direct 43).
+3. MRR does not fall by more than **0.02** (direct 0.862).
+Otherwise the recommendation is to expand less often (tighten the router), not to tune the planner on
+these questions. Reported alongside: full-selection hit, mean chunks, latency, fallback count, and
+the adaptive composite (direct rows for the 9 confident questions, pipeline rows for the other 100).
