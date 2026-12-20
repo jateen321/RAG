@@ -2410,3 +2410,23 @@ and direct returns 5. Hit over the full selection is reported, not judged.
 Otherwise the recommendation is to expand less often (tighten the router), not to tune the planner on
 these questions. Reported alongside: full-selection hit, mean chunks, latency, fallback count, and
 the adaptive composite (direct rows for the 9 confident questions, pipeline rows for the other 100).
+
+🔴 **Result: the pipeline fails rule 1.** Ran 13:43–14:02, **0 fallbacks** in all three parts (checked
+that `retrieval_pipeline`'s warnings do reach stderr: no handler is configured, so `lastResort`
+prints them). Files `evaluation/results_20261220_pipeline_part{1,2,3}.json` (not committed).
+
+| group | n | hit@5 direct / pipeline / adaptive | MRR direct / pipeline / adaptive |
+|---|---|---|---|
+| original | 44 | 43 / 43 / 43 | 0.907 / 0.900 / 0.911 |
+| question-first | 42 | 39 / **37** / 37 | 0.814 / 0.804 / 0.804 |
+| all scored | 86 | 82 / 80 / 80 | 0.862 / 0.853 / 0.859 |
+
+Rule 1 needed +2 on question-first and got **−2**; rule 2 (0 lost) and rule 3 (MRR −0.009) pass.
+**No question gained**; lost `yt-10-hi` and `aip-01-en`; ranks better on 8, worse on 11. Latency
+**0.51 s → 6.83 s (13×)**. Source precision unchanged (0.800 both). Full-selection hit 81 vs 82,
+although the pipeline returned 6.01 chunks on average against 5.
+⚪ Evidence recall 0.779 → 0.826, but over 6.01 vs 5 chunks, so it is confounded by selection size.
+⚪ Two questions is within LLM sampling noise (rewrites and reranks vary run to run); the robust
+reading is "no gain at 13× latency", not "the pipeline is worse". Answer quality and refusals on the
+23 unanswerables, where reranking might matter, were not measured (needs `--generate`).
+**Recommendation:** expand far less often (the router expands 100 / 109, §82). Not changed yet.
