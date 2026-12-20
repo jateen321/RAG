@@ -2211,3 +2211,38 @@ hi 0.957 vs **en 0.846**; most new English questions are cross-lingual (Hindi so
 ⚪ **Not measured:** refusals on the 23 unanswerables (needs `--generate`); `best_distance` alone
 does not separate them: unanswerable 0.247–0.497, hits 0.127–0.339, and 41 of 78 hits sit above the lowest unanswerable distance. Multi-passage questions are
 still scored as single hits.
+
+## 77. Four of the five wrong-page misses were narrow ground truth; per-book pages added (2026-12-20)
+
+🟢 **Method:** re-retrieved the five §76 wrong-page misses (5 embedding requests) and read the top 5
+chunks of each. **Rule for widening ground truth**, fixed before any edit: *a page or source is
+added only if its text answers the question on its own, judged by reading it, whatever rank
+retrieval gave it.* Each change is stored in the question's `revisions` field with the quoted
+sentence that justifies it, so the rule can be audited.
+
+| question | finding | change |
+|---|---|---|
+| `arth-03-en-hard` | **real miss**: top 5 are horse and army-pay pages, none gives the 40-day elephant month | none |
+| `aip-01-en` | p239 "Mind… becomes the cause of perception", p229 "Perceptual cognition involves… the senses and the mind" | +229, +239 |
+| `dhs-03-en` | p264–265 are the list of a student's duties to his preceptor | +264, +265 |
+| `gita-07-en` | verse 2.47 runs across p64–65; retrieval returned the p65 half | +65 |
+| `manu-02-en` | Dharma Sastra p66 states it outright: "A father should protect… a husband… a son" | + that book, p66 only |
+
+**Rejected under the same rule:** `dhs-03` p266 (says to treat the teacher's family "as he does
+towards his preceptor" without stating the duties); `aip-01` p137 and p112 (mention manas, not its
+role in perception); the Essence of Hinduism and Ancient Indian Psychology chunks for `gita-07`
+(the question was written about the Gita).
+
+🔴→🟢 **Scoring bug found while doing this:** `expected_pages` applied to *every* expected source, so
+adding page 66 for Dharma Sastra would also have counted **Manusmriti's** p66, and p362 of Dharma
+Sastra. New optional `expected_pages_by_source` gives a different book its own pages; questions
+without it score exactly as before. Same rule in `verify_questions.py` (inline, so the verifier
+stays offline). Test: `test_per_source_pages_do_not_leak_across_books`.
+
+🟢 **Re-scored with real retrieval** (4 requests): `aip-01-en` rank 4, `dhs-03-en` 1, `gita-07-en` 2,
+`manu-02-en` 1. Hit rate **0.907 → 0.953** (82 / 86). `verify_questions.py` 109 / 109.
+⚪ **Page-level scoring is coarse:** `manu-02-en`'s rank-1 chunk is p66 verse (82) on household
+duties; the answering verse (84) is rank 4. Same page, so it counts. A chunk-level check (evidence
+text inside the chunk, as `inspect_misses` did with ★) would be stricter: the evidence-recall
+metric planned next is that check.
+⚪ **Not re-checked:** whether any of the 78 *hits* are the same kind of page-level false positive.

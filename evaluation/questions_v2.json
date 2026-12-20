@@ -1148,7 +1148,8 @@
     "category": "factual",
     "question": "Who is said to protect a woman in childhood, youth and old age?",
     "expected_sources": [
-      "data/मनुस्मृति-सम्पूर्ण.pdf"
+      "data/मनुस्मृति-सम्पूर्ण.pdf",
+      "data/2015.22169.The-Dharma-Sastra-Vol1.pdf"
     ],
     "expected_pages": [
       362
@@ -1161,7 +1162,26 @@
     "evidence": "तपिा रक्षति कौमारे भिाम रक्षति यौिने",
     "match": "page",
     "note": "Question-first batch (2026-12-17): question written before searching the index; evidence found afterwards. Source text is partly mis-mapped by its PDF font (e.g. तििाह for विवाह); evidence is copied as indexed.",
-    "difficulty": "hard"
+    "difficulty": "hard",
+    "expected_pages_by_source": {
+      "data/2015.22169.The-Dharma-Sastra-Vol1.pdf": [
+        66
+      ]
+    },
+    "revisions": [
+      {
+        "date": "2026-12-20",
+        "rule": "answers the question on its own, judged by reading; added after the 2026-12-20 eval",
+        "quotes": {
+          "66": "A father should protect [a woman when she is] a maiden; a husband after she is married; and a son"
+        },
+        "added_source": {
+          "data/2015.22169.The-Dharma-Sastra-Vol1.pdf": [
+            66
+          ]
+        }
+      }
+    ]
   },
   {
     "id": "upan-01-hi",
@@ -1595,7 +1615,9 @@
       "data/Ancient_Indian_Psychology.pdf"
     ],
     "expected_pages": [
-      14
+      14,
+      229,
+      239
     ],
     "answer_keywords": [
       "impressions"
@@ -1603,7 +1625,21 @@
     "evidence": "manas receives impressions from outside and builds them up as ideas",
     "match": "page",
     "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards.",
-    "difficulty": "hard"
+    "difficulty": "hard",
+    "revisions": [
+      {
+        "date": "2026-12-20",
+        "rule": "answers the question on its own, judged by reading; added after the 2026-12-20 eval",
+        "quotes": {
+          "239": "Mind, subtle and quick (as it is) becomes the cause of perception",
+          "229": "Perceptual cognition involves the operation of the senses and the mind"
+        },
+        "added_pages": [
+          229,
+          239
+        ]
+      }
+    ]
   },
   {
     "id": "aip-02-en",
@@ -1633,7 +1669,9 @@
       "data/2015.22169.The-Dharma-Sastra-Vol1.pdf"
     ],
     "expected_pages": [
-      60
+      60,
+      264,
+      265
     ],
     "answer_keywords": [
       "preceptor"
@@ -1641,7 +1679,24 @@
     "evidence": "should [for ever] dive near his preceptor",
     "match": "page",
     "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards. OCR reads 'dive' for 'live'; evidence is copied as indexed.",
-    "difficulty": "hard"
+    "difficulty": "hard",
+    "revisions": [
+      {
+        "date": "2026-12-20",
+        "rule": "answers the question on its own, judged by reading; added after the 2026-12-20 eval",
+        "quotes": {
+          "264": "He should not, even in his absence, take merely the name of his preceptor.",
+          "265": "Near him, he should never place his feet"
+        },
+        "added_pages": [
+          264,
+          265
+        ],
+        "rejected_pages": {
+          "266": "says to treat the teacher's family 'as he does towards his preceptor' without stating the duties, so it does not answer on its own"
+        }
+      }
+    ]
   },
   {
     "id": "maha17-01-en",
@@ -1798,7 +1853,8 @@
       "data/SRIMAD-BHAGAVAD-GITA.pdf"
     ],
     "expected_pages": [
-      64
+      64,
+      65
     ],
     "answer_keywords": [
       "fruit"
@@ -1806,7 +1862,19 @@
     "evidence": "Your right is to work only, but never to the fruit thereof.",
     "match": "page",
     "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards.",
-    "difficulty": "hard"
+    "difficulty": "hard",
+    "revisions": [
+      {
+        "date": "2026-12-20",
+        "rule": "answers the question on its own, judged by reading; added after the 2026-12-20 eval",
+        "quotes": {
+          "65": "nor let your attachment be to inaction. - (47) (second half of verse 2.47, which starts on p64)"
+        },
+        "added_pages": [
+          65
+        ]
+      }
+    ]
   },
   {
     "id": "hist-06-en",

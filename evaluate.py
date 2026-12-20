@@ -72,14 +72,27 @@ def _rank_expected_source(question: dict, chunks: list[dict]) -> int | None:
     if mode == "none" or not sources:
         return None
 
-    expected_pages = set(question.get("expected_pages") or [])
     for rank, chunk in enumerate(chunks, 1):
         if chunk["source"] not in sources:
             continue
-        if mode == "page" and chunk["page"] not in expected_pages:
+        if mode == "page" and chunk["page"] not in expected_pages_for(question, chunk["source"]):
             continue
         return rank
     return None
+
+
+def expected_pages_for(question: dict, source: str) -> set:
+    """Pages that count for one source.
+
+    ``expected_pages`` applies to every expected source, which is right for
+    duplicate copies of one book (same page numbers). When the answer is also
+    in a *different* book, ``expected_pages_by_source`` gives that book its own
+    pages, so page 66 of book A never makes page 66 of book B count.
+    """
+    by_source = question.get("expected_pages_by_source") or {}
+    if source in by_source:
+        return set(by_source[source])
+    return set(question.get("expected_pages") or [])
 
 
 def _has_expected_citation(answer: str, pages: list[int]) -> bool:

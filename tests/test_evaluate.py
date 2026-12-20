@@ -50,6 +50,16 @@ class MatchModeTests(unittest.TestCase):
         q = {"match": "page", "expected_sources": ["X.pdf"], "expected_pages": [7]}
         self.assertIsNone(E._rank_expected_source(q, [chunk("X.pdf", 99)]))
 
+    def test_per_source_pages_do_not_leak_across_books(self):
+        # The answer is on page 362 of book A and page 66 of a different book B.
+        q = {"match": "page", "expected_sources": ["A.pdf", "B.pdf"],
+             "expected_pages": [362], "expected_pages_by_source": {"B.pdf": [66]}}
+        self.assertEqual(E._rank_expected_source(q, [chunk("B.pdf", 66)]), 1)
+        self.assertEqual(E._rank_expected_source(q, [chunk("A.pdf", 362)]), 1)
+        # Page 66 of A and page 362 of B answer nothing: neither may count.
+        self.assertIsNone(E._rank_expected_source(q, [chunk("A.pdf", 66)]))
+        self.assertIsNone(E._rank_expected_source(q, [chunk("B.pdf", 362)]))
+
     def test_rank_is_one_based_position(self):
         q = {"match": "source", "expected_sources": ["M.txt"], "expected_pages": []}
         self.assertEqual(

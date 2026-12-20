@@ -90,7 +90,12 @@ def main(path: str) -> int:
         for doc, md in zip(docs, metas):
             if md.get("source_name") not in q["expected_sources"]:
                 continue
-            if q["match"] == "page" and md.get("page_number") not in q["expected_pages"]:
+            # Same rule as evaluate.expected_pages_for (kept inline: importing
+            # evaluate would load the retriever and its API client).
+            pages = (q.get("expected_pages_by_source") or {}).get(
+                md.get("source_name"), q["expected_pages"]
+            )
+            if q["match"] == "page" and md.get("page_number") not in pages:
                 continue
             hits.append(_norm(doc))
 
