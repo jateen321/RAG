@@ -126,6 +126,14 @@ def _evidence_recall(question: dict, chunks: list[dict]) -> tuple[int, int]:
     return found, len(evidence)
 
 
+def _found_by(chunk: dict) -> str | None:
+    """'vector', 'bm25' or 'both' for a hybrid chunk; None for other modes."""
+    if "vector_rank" not in chunk:
+        return None
+    sides = [name for name in ("vector", "bm25") if chunk.get(f"{name}_rank")]
+    return "both" if len(sides) == 2 else (sides[0] if sides else None)
+
+
 def _has_expected_citation(answer: str, pages: list[int]) -> bool:
     for page in pages:
         pattern = rf"(?:page|पृष्ठ)\s*[:#-]?\s*{page}\b"
@@ -160,6 +168,24 @@ def _retrieve_result(question: str, top_k: int, retrieval_mode: str) -> dict:
             "route": "direct",
             "timings": {"query_planning_s": 0.0, "vector_retrieval_s": 0.0,
                         "reranking_s": 0.0, "retrieval_s": 0.0},
+        }
+    if retrieval_mode == "hybrid":
+        from retrieval_pipeline import retrieve_hybrid
+
+        started = time.perf_counter()
+        chunks = retrieve_hybrid(question, top_k=top_k)
+        elapsed = round(time.perf_counter() - started, 3)
+        return {
+            "chunks": chunks,
+            "queries": [question],
+            "raw_candidate_count": len(chunks),
+            "unique_candidate_count": len(chunks),
+            "distinct_candidate_count": len(chunks),
+            "rerank_candidate_count": 0,
+            "context_character_count": sum(len(c.get("text", "")) for c in chunks),
+            "route": "hybrid",
+            "timings": {"query_planning_s": 0.0, "vector_retrieval_s": elapsed,
+                        "reranking_s": 0.0, "retrieval_s": elapsed},
         }
     if retrieval_mode == "pipeline":
         from retrieval_pipeline import retrieve_context
@@ -232,6 +258,8 @@ def evaluate(
             "latency_s": round(latency, 3),
             "route": retrieval_result.get("route", retrieval_mode),
             "confidence": retrieval_result.get("confidence"),
+            # Hybrid only: which side ranked the first correct chunk.
+            "first_relevant_found_by": _found_by(chunks[rank - 1]) if rank else None,
         }
 
         if generate:
@@ -361,10 +389,11 @@ def main() -> None:
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument(
         "--retrieval-mode",
-        choices=("direct", "pipeline", "adaptive"),
+        choices=("direct", "hybrid", "pipeline", "adaptive"),
         default="direct",
         help=(
-            "Use direct vector retrieval for historical baselines or the adaptive "
+            "Use direct vector retrieval for historical baselines, hybrid for "
+            "BM25 + vector fused with RRF, or the adaptive "
             "planner/fusion/reranker pipeline used by the app."
         ),
     )

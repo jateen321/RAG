@@ -166,6 +166,22 @@ class RetrievalModeTests(unittest.TestCase):
             chunks = E._retrieve_chunks("question", top_k=2, retrieval_mode="pipeline")
         self.assertIs(chunks, expected)
 
+    def test_hybrid_mode_records_which_side_found_the_hit(self):
+        hit = {**chunk("X.pdf", 7), "vector_rank": None, "bm25_rank": 1}
+        miss = {**chunk("Y.pdf", 1), "vector_rank": 1, "bm25_rank": None}
+        fake_pipeline = types.ModuleType("retrieval_pipeline")
+        fake_pipeline.retrieve_hybrid = lambda question, top_k: [miss, hit][:top_k]
+        question = {"id": "q", "language": "en", "question": "q",
+                    "expected_sources": ["X.pdf"], "expected_pages": [7]}
+        with patch.dict(sys.modules, {"retrieval_pipeline": fake_pipeline}):
+            row = E.evaluate([question], top_k=2, retrieval_mode="hybrid")["results"][0]
+        self.assertEqual(row["route"], "hybrid")
+        self.assertEqual((row["first_relevant_rank"], row["first_relevant_found_by"]), (2, "bm25"))
+
+    def test_found_by_is_none_outside_hybrid(self):
+        self.assertIsNone(E._found_by(chunk("X.pdf", 7)))
+        self.assertEqual(E._found_by({"vector_rank": 3, "bm25_rank": 2}), "both")
+
     def test_unknown_retrieval_mode_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unknown retrieval mode"):
             E._retrieve_chunks("question", top_k=5, retrieval_mode="other")
