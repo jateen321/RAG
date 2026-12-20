@@ -2209,5 +2209,5 @@ hi 0.957 vs **en 0.846**; most new English questions are cross-lingual (Hindi so
   a dataset defect rather than a retrieval one.
 
 ⚪ **Not measured:** refusals on the 23 unanswerables (needs `--generate`); `best_distance` alone
-does not separate them (unanswerable 0.25–0.36 vs hits from 0.27). Multi-passage questions are
+does not separate them: unanswerable 0.247–0.497, hits 0.127–0.339, and 41 of 78 hits sit above the lowest unanswerable distance. Multi-passage questions are
 still scored as single hits.
