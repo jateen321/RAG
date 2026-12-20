@@ -2326,3 +2326,22 @@ Far-away queries suffer most: `unans-11-hi` best distance HNSW 0.475 vs exact 0.
 matters to any distance threshold (the adaptive router's `ADAPTIVE_MAX_DISTANCE` is 0.45).
 ⚪ Duplicate chunks (same text under two names, §73) can tie: `yt-28-en`'s recall 0.2 with equal best
 distances (0.292) may be HNSW picking other copies, not a real loss. Not checked.
+
+## 81. Hybrid vs vector eval: decision rule, fixed before the run (2026-12-20)
+
+**Setup.** `evaluate.py --top-k 5 --pace 0.7`, all 109 questions, run twice the same day on the same
+index and dataset (`8beee87` questions): `--retrieval-mode direct` (HNSW vector) and
+`--retrieval-mode hybrid` (vector top 30 + BM25 top 30, RRF weight 1.0, cut to 5). Each run embeds
+the questions itself, so the two runs may differ slightly in query vectors.
+
+**Hybrid becomes the default only if all of these hold:**
+1. On the **question-first** questions (batches 3, 4 and the new videos: 42 scored), hybrid gets at
+   least **2 more hits** than direct. One more is not enough: §80 showed exact search already gets
+   one more (`cil-01-en`), so +1 could be just the index repair.
+2. On the **original 44** scored passage-first questions, hybrid loses **at most 1 hit**.
+3. Overall MRR does not fall by more than **0.02**.
+
+Also reported, not part of the rule: source precision, evidence recall, per-language hit rate,
+latency, and which side found each hit. **Caveats, stated now:** 42 questions is a small sample (one
+question is 2.4 points); and the app answers through the adaptive/pipeline route, not `direct`, so a
+pass here justifies wiring hybrid into that route and measuring it there, not flipping a switch.
