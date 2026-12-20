@@ -2287,3 +2287,42 @@ including that case; 17 / 17 pass.
 ⚪ **Not yet used:** no question has an `evidence_set` yet, so `multi_passage_questions` is 0.
 Candidates tagged in §75: `yt-16-hi`, `yt-19-hi`, `maha17-01-en`, `bhagya-01-hi`; plus
 `upan-01-hi` (three boons, pp. 56/58/60) and `dhs-03-en` (pp. 264–265). Not yet run on real retrieval.
+
+## 80. BM25 ported in memory; `cil-01-en` was an HNSW miss, not an embedding miss (2026-12-20)
+
+🟢 **Ported** `bm25_index.py` from the unmerged `hybrid-search` branch (2026-09-07) as an in-memory
+index rebuilt from Chroma (commits `ce95dac`, `b957e31`). Measured on 23,530 chunks: build 5.6 s,
+search 60 ms, ~300 MB peak added (batched load; one unbatched `get()` added ~580 MB). The
+September pickle file was synced from three indexer paths, but `dedupe_report.py` also deletes
+chunks, so it could drift; rebuilding from Chroma cannot.
+🔴→🟢 **Tokenizer bug in the September code:** its Devanagari range U+0900–U+097F includes the
+danda । (U+0964), double danda ॥ (U+0965) and ॰ (U+0970), all category `Po`. `धर्म॥` and `धर्म`
+were different tokens in **13,947 / 23,530 chunks**, so the September BM25 numbers (§39 on that
+branch: hit 1.000 at weight 1.0) were measured with it. Fixed and tested.
+⚪ The first `get_index` builds while holding `chroma_db_lock` (~5 s), blocking uploads meanwhile.
+
+🔴→🟢 **§78's explanation was wrong.** It blamed the query embedding ("*age* dominates"). Brute-force
+cosine over all 23,530 stored embeddings ranks `data/CIL.pdf` p7 **first at 0.260**, and the true
+top 5 are all CIL.pdf (0.260–0.330). Chroma's HNSW (`ef_search` 100, `max_neighbors` 16,
+`ef_construction` 100) returned a best of 0.418 and no CIL chunk even in its top 30. BM25 ranks p7
+first, but the embedding had found it too; the approximate index lost it.
+
+🟢 **The index is not out of sync:** querying HNSW with each chunk's own stored embedding returns it
+in the top 10 for **23,527 / 23,530** chunks (all five CIL p7 chunks found). The loss happens only
+for real queries, which lie away from stored points.
+
+🟢 **HNSW vs exact on all 109 questions** (query vectors embedded once and cached, so both searches
+use identical vectors; top 5):
+
+| | n | mean recall@5 vs exact | all 5 found | none found |
+|---|---|---|---|---|
+| answerable | 86 | **0.974** | 82 | 1 |
+| unanswerable | 23 | **0.835** | 18 | 2 |
+
+Hit@5 on the 86 answerable: HNSW **82**, exact **83**. The only difference is `cil-01-en`; no
+question hits under HNSW and misses under exact. So index loss explains **1 of the 4** remaining
+misses; `arth-03-en-hard`, `manu-01-hi` and `upan-03-hi` miss under exact search too.
+Far-away queries suffer most: `unans-11-hi` best distance HNSW 0.475 vs exact 0.372, which
+matters to any distance threshold (the adaptive router's `ADAPTIVE_MAX_DISTANCE` is 0.45).
+⚪ Duplicate chunks (same text under two names, §73) can tie: `yt-28-en`'s recall 0.2 with equal best
+distances (0.292) may be HNSW picking other copies, not a real loss. Not checked.
