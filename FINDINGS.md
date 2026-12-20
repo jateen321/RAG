@@ -2179,3 +2179,35 @@ signs), `maha17-01-en` (who fell, and why: two passages), and the multi-document
 (two books). `evaluate.py` still counts one retrieved chunk as a full hit (§ batch-4 discussion);
 an evidence-recall metric is proposed, not built.
 ⚪ **Not yet run:** `evaluate.py` on any of the 44 questions added today (about 44 embedding requests).
+
+## 76. First full eval of the 109-question set: question-first questions score ~16 points lower (2026-12-20)
+
+🟢 **Run:** `evaluate.py --pace 0.7` (retrieval only, `direct`, top-k 5), index 23,530 chunks / 70
+documents, output `evaluation/results_20261220_k5.json` (not committed, like the August files).
+No 429s at 0.7 s pacing. Overall: hit **0.907**, MRR **0.830**, source precision **0.795**
+(86 scored, 23 unanswerable; latency 0.51 s/question).
+
+| batch | n | hit | MRR |
+|---|---|---|---|
+| original 58 (passage-first, §10) | 44 | **0.977** | 0.907 |
+| batch 3 (question-first, §71) | 11 | **0.818** | 0.677 |
+| batch 4 (question-first, §75) | 26 | **0.808** | 0.731 |
+| new videos (`e142e10`) | 5 | 1.000 | 1.000 |
+
+🟢 **The question-first questions are ~16 points harder** on hit rate, and the original set barely
+moved from August (0.974 hard, 1.0 easy). This is the §12 leakage effect measured directly:
+removing the answer words from the question costs retrieval about one hit in six. Language split:
+hi 0.957 vs **en 0.846**; most new English questions are cross-lingual (Hindi sources).
+
+**8 misses, two kinds** (source precision in brackets):
+- *Right book, wrong page* (5): `arth-03-en-hard` (1.00), `aip-01-en` (1.00), `dhs-03-en` (0.80),
+  `gita-07-en` (0.40), `manu-02-en` (0.40). Retrieval found the document; page-level scoring
+  is strict, and an answer can sit on a neighbouring page.
+- *Wrong book* (3): `manu-01-hi` (0.00): the evidence is mis-mapped Manusmriti text (`तििाह`,
+  §71), as predicted. `upan-03-hi` (0.00): the Isha verse. `cil-01-en` (0.00): "the maximum age
+  limit for applicants" names no exam or organization, so the question itself is underspecified,
+  a dataset defect rather than a retrieval one.
+
+⚪ **Not measured:** refusals on the 23 unanswerables (needs `--generate`); `best_distance` alone
+does not separate them (unanswerable 0.25–0.36 vs hits from 0.27). Multi-passage questions are
+still scored as single hits.
