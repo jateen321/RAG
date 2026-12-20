@@ -120,6 +120,13 @@ RRF_RANK_CONSTANT = max(1, int(os.getenv("RRF_RANK_CONSTANT", "60")))
 BM25_K1 = max(0.0, float(os.getenv("BM25_K1", "1.5")))
 BM25_B = min(1.0, max(0.0, float(os.getenv("BM25_B", "0.75"))))
 BM25_LOAD_BATCH = max(100, int(os.getenv("BM25_LOAD_BATCH", "2000")))
+# retrieve_hybrid takes this many candidates from each side before fusing.
+# Fusing two top-5 lists would barely reorder anything.
+HYBRID_CANDIDATE_K = max(1, int(os.getenv("HYBRID_CANDIDATE_K", "30")))
+# RRF weight of the BM25 list (the vector list is 1.0). The September branch
+# found 1.0 better than 1.5 in a different setup (vs. up to 10 rewrite lists),
+# so 1.0 is a starting point to measure, not a tuned value.
+HYBRID_BM25_WEIGHT = max(0.0, float(os.getenv("HYBRID_BM25_WEIGHT", "1.0")))
 RERANK_CANDIDATE_LIMIT = max(1, int(os.getenv("RERANK_CANDIDATE_LIMIT", "15")))
 RERANK_ENABLED = os.getenv("RERANK_ENABLED", "1").strip().lower() not in {
     "0", "false", "no"

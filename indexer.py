@@ -76,6 +76,15 @@ def _clean_text(text: str) -> str:
     return text.translate(_ZERO_WIDTH)
 
 
+def _invalidate_bm25() -> None:
+    """Tell this process's BM25 cache that Chroma changed.
+
+    Function-local import: bm25_index imports _clean_text from this module.
+    """
+    import bm25_index
+    bm25_index.invalidate()
+
+
 def _split_units(text: str) -> list[str]:
     """Break text into the smallest pieces we refuse to cut across:
     paragraphs first (blank line), then sentences within each paragraph.
@@ -495,6 +504,7 @@ def assign_legacy_documents(owner_id: str) -> int:
                 metadatas=[metadata for _, metadata in updates],
             )
             migrated += len(updates)
+            _invalidate_bm25()  # owners changed; chunk count did not
         offset += len(ids)
         if len(ids) < OWNER_MIGRATION_BATCH_SIZE:
             break
@@ -650,6 +660,7 @@ def index_chunks(
     stale_ids = [stored_id for stored_id in stored_ids if stored_id not in current_ids]
     if stale_ids:
         collection.delete(ids=stale_ids)
+    _invalidate_bm25()  # a re-index can change text without changing the count
 
     total_in_db = collection.count()
     added = total_in_db - before
@@ -869,6 +880,7 @@ def remove_document(source_name: str, owner_id: str | None = None) -> int:
         return 0
 
     collection.delete(where=where)
+    _invalidate_bm25()
     return len(matching)
 
 

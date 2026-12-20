@@ -5,8 +5,10 @@ Embeds the user's question using Gemini and finds the most similar chunks.
 """
 
 import chromadb
+import numpy as np
 from rich.console import Console
 
+import bm25_index
 from config import (
     EMBEDDING_MODEL, TOP_K,
     CHROMA_DB_PATH, COLLECTION_NAME,
@@ -132,6 +134,76 @@ def retrieve_many(
             include=["documents", "metadatas", "distances"],
         )
     return [_format_results(results, i) for i in range(len(queries))]
+
+
+def _cosine_distance(left, right) -> float:
+    """1 - cosine similarity, the same measure as the collection's hnsw:space."""
+    a, b = np.asarray(left, dtype=float), np.asarray(right, dtype=float)
+    denom = np.linalg.norm(a) * np.linalg.norm(b)
+    return float(1.0 - a.dot(b) / denom) if denom else 1.0
+
+
+def retrieve_candidates(
+    query: str, candidate_k: int, owner_id: OwnerScope = None,
+) -> tuple[list[dict], list[dict]]:
+    """Return (vector_ranked, bm25_ranked) chunk lists for hybrid fusion.
+
+    BM25 hits are re-read from Chroma under the same owner filter as vector
+    search, so a stale BM25 index can never return a deleted chunk or another
+    owner's chunk. Each BM25 hit also gets its real cosine distance to the
+    query, so code that reads ``distance`` treats both lists alike.
+    """
+    query_embedding = _client.models.embed_content(
+        model=EMBEDDING_MODEL, contents=[query],
+    ).embeddings[0].values
+    where = owner_where(owner_id)
+    scope = {"where": where} if where is not None else {}
+
+    with chroma_db_lock():
+        client = chromadb.PersistentClient(path=CHROMA_DB_PATH)
+        try:
+            collection = client.get_collection(name=COLLECTION_NAME)
+        except Exception:
+            console.print("[red]❌ No indexed documents found![/red]")
+            return [], []
+        count = collection.count() if where is None else len(
+            collection.get(where=where, include=[])["ids"]
+        )
+        if count == 0:
+            return [], []
+
+        vector = collection.query(
+            query_embeddings=[query_embedding],
+            n_results=min(candidate_k, count),
+            include=["documents", "metadatas", "distances"],
+            **scope,
+        )
+        ranked = bm25_index.search(
+            bm25_index.get_index(collection), query, candidate_k, owner_id=owner_id,
+        )
+        rows = collection.get(
+            ids=[chunk_id for chunk_id, _ in ranked],
+            include=["documents", "metadatas", "embeddings"],
+            **scope,
+        ) if ranked else {"ids": []}
+
+    found = {
+        chunk_id: (rows["documents"][i], rows["metadatas"][i], rows["embeddings"][i])
+        for i, chunk_id in enumerate(rows["ids"])
+    }
+    kept = [(chunk_id, score) for chunk_id, score in ranked if chunk_id in found]
+    bm25_results = {
+        "ids": [[chunk_id for chunk_id, _ in kept]],
+        "documents": [[found[chunk_id][0] for chunk_id, _ in kept]],
+        "metadatas": [[found[chunk_id][1] for chunk_id, _ in kept]],
+        "distances": [[
+            _cosine_distance(query_embedding, found[chunk_id][2]) for chunk_id, _ in kept
+        ]],
+    }
+    bm25_chunks = _format_results(bm25_results, 0)
+    for chunk, (_, score) in zip(bm25_chunks, kept):
+        chunk["bm25_score"] = score
+    return _format_results(vector, 0), bm25_chunks
 
 
 def retrieve(
