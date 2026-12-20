@@ -2246,3 +2246,20 @@ duties; the answering verse (84) is rank 4. Same page, so it counts. A chunk-lev
 text inside the chunk, as `inspect_misses` did with ★) would be stricter: the evidence-recall
 metric planned next is that check.
 ⚪ **Not re-checked:** whether any of the 78 *hits* are the same kind of page-level false positive.
+
+## 78. `cil-01-en` reworded to be answerable; still a real miss: "age" pulls in age-of-marriage content (2026-12-20)
+
+🟢 Old: *"What is the maximum age limit for applicants?"*, with no exam or organization named, and
+the notice's 30-year limit applies only to UR/EWS candidates. New: *"What is the upper age limit for
+general-category candidates in the 2026 Management Trainee recruitment?"* It names the post (from
+the notice heading "RECRUITMENT OF MANAGEMENT TRAINEES") and the category but **not** the
+organization, so `check_leakage.py` still flags nothing new. Marked `reworded_after_eval` in its
+`revisions`, like `yt-03-hi`.
+
+🔴 **Re-scored (1 request): still a miss, now an honest one.** No `data/CIL.pdf` chunk in the top 5:
+Ancient Indian Psychology p298 ×2, the *Right age for Marriage* video ×2, and an unreadable Chanakya
+Niti chunk (p243, §72). The word *age* dominates the query embedding; "Management Trainee" and
+"general-category" do not pull the recruitment notice up. **Not reworded again**: rephrasing until
+it hits would fit the question to the retriever (§77's rule, applied to wording).
+Hit rate unchanged at **0.953** (82 / 86). Candidates to try later on the *retriever* side: hybrid
+keyword + vector search (BM25 would match "Management Trainee" exactly), or query rewriting.

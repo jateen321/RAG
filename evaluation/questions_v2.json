@@ -1771,7 +1771,7 @@
     "id": "cil-01-en",
     "language": "en",
     "category": "factual",
-    "question": "What is the maximum age limit for applicants?",
+    "question": "What is the upper age limit for general-category candidates in the 2026 Management Trainee recruitment?",
     "expected_sources": [
       "data/CIL.pdf"
     ],
@@ -1784,7 +1784,15 @@
     "evidence": "The Upper Age Limit is 30 Years as on 30th April 2026",
     "match": "page",
     "note": "Batch 4 question-first (2026-12-17): drafted from titles/subjects before searching; evidence found afterwards.",
-    "difficulty": "hard"
+    "difficulty": "hard",
+    "revisions": [
+      {
+        "date": "2026-12-20",
+        "reworded_after_eval": true,
+        "old_question": "What is the maximum age limit for applicants?",
+        "reason": "Underspecified: named no exam or organization (retrieval returned other documents, source precision 0.00), and the notice's 30-year limit applies only to UR/EWS candidates. Now names the post (from the notice's heading 'RECRUITMENT OF MANAGEMENT TRAINEES') and the category, but not the organization, so it does not leak its source."
+      }
+    ]
   },
   {
     "id": "cil-02-en",
