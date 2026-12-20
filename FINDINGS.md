@@ -2345,3 +2345,30 @@ Also reported, not part of the rule: source precision, evidence recall, per-lang
 latency, and which side found each hit. **Caveats, stated now:** 42 questions is a small sample (one
 question is 2.4 points); and the app answers through the adaptive/pipeline route, not `direct`, so a
 pass here justifies wiring hybrid into that route and measuring it there, not flipping a switch.
+
+🔴 **Result: hybrid fails all three conditions.** Direct reproduced the baseline (hit **0.9535**,
+82 / 86). Files: `evaluation/results_20261220_k5_direct_v2.json`, `..._hybrid.json` (not committed).
+
+| group | n | hits direct → hybrid | MRR direct → hybrid |
+|---|---|---|---|
+| original (passage-first) | 44 | 43 → **41** | 0.907 → 0.775 |
+| question-first | 42 | 39 → **37** | 0.814 → 0.667 |
+| all scored | 86 | 82 → 78 (0.907) | 0.862 → **0.723** |
+
+Source precision 0.800 → 0.651; English hit rate 0.949 → 0.872; latency 0.51 → 0.60 s. Rule 1 needed
++2 on question-first and got −2; rule 2 allowed −1 and got −2; rule 3 allowed −0.02 MRR and got −0.14.
+Ranks got worse on 26 questions and better on 4. **Hybrid is not made the default.**
+
+🟢 **Gained 1:** `cil-01-en` (BM25 rank 1, §80). **Lost 5,** two kinds:
+- *Right book, right page pushed out* (3): `ess-02-en`, `gita-05-hi-hard`, `aip-01-en`. Hybrid still
+  returns only the expected book, but BM25's same-book chunks from other pages displaced the answer page.
+- *Right book pushed out* (2): `upan-02-en` ("neti neti" matched English books; the Upanishad source is
+  Hindi) and `gita-07-en` ("attachment", "results" matched Ancient Indian Psychology and Gurcharan Das).
+
+🟢 **Why, mechanically:** with two lists at weight 1.0, RRF gives vector rank r and BM25 rank r the
+same score, so the top 5 alternates between the lists. BM25 alone is weak here (the corpus is mostly
+Hindi and most new English questions are cross-lingual), so its half of the slots displaces vector
+hits that sat at ranks 2–5. Of hybrid's 78 hits, 51 were found by both sides, 26 by vector only,
+**1** by BM25 only.
+⚪ **Not tried:** a lower BM25 weight (e.g. 0.25–0.5) or BM25 only for English-script queries. Tuning
+the weight on these same 86 questions would fit it to the eval set; a held-out split would be needed.

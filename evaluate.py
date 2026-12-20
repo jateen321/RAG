@@ -313,7 +313,7 @@ def evaluate(
         "scored_questions": len(scored),
         "unanswerable_questions": len(unans),
         "retrieval_mode": retrieval_mode,
-        "top_k": top_k if retrieval_mode == "direct" else None,
+        "top_k": top_k if retrieval_mode in ("direct", "hybrid") else None,
         "average_selected_chunks": round(
             sum(r["selected_chunk_count"] for r in rows) / len(rows), 3
         ),
