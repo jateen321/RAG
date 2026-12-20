@@ -2372,3 +2372,16 @@ hits that sat at ranks 2–5. Of hybrid's 78 hits, 51 were found by both sides, 
 **1** by BM25 only.
 ⚪ **Not tried:** a lower BM25 weight (e.g. 0.25–0.5) or BM25 only for English-script queries. Tuning
 the weight on these same 86 questions would fit it to the eval set; a held-out split would be needed.
+
+## 82. The query planner rewrites English questions only in English, even for Hindi sources (2026-12-20)
+
+🟢 **Observed** (`generate_queries` with the real 70-document catalog; 3 Gemini text calls, no
+embeddings): `upan-02-en` got 3 rewrites, `gita-07-en` 4, `arth-03-en-hard` 2. **All 9 are English**,
+though the expected pages are Devanagari: Upanishad p275 100%, Gita p64 74%, Arthasastra p262 100%.
+Useful additions do appear: source names ("Bhagavad Gita", "Kautilya Arthasastra") and Sanskrit
+terms ("nishkama karma"). But `arth-03-en-hard`'s rewrites never infer *elephant*, the word the
+hard question deliberately hides. `QUERY_PLANNER_PROMPT` asks to *preserve* Hindi/Sanskrit terms but
+never asks for a rewrite in the sources' language, so the expanded route cannot bridge the
+cross-lingual gap that §76 found behind most English misses.
+⚪ Three questions only; rewrites are sampled from an LLM and may vary between runs. The pipeline's
+retrieval on the 109 set is still unmeasured (§24 is the old 52-question set).
