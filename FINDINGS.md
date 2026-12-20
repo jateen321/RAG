@@ -2385,3 +2385,9 @@ never asks for a rewrite in the sources' language, so the expanded route cannot 
 cross-lingual gap that §76 found behind most English misses.
 ⚪ Three questions only; rewrites are sampled from an LLM and may vary between runs. The pipeline's
 retrieval on the 109 set is still unmeasured (§24 is the old 52-question set).
+
+🟢 **The adaptive router almost never stays direct.** Applying `direct_confidence` to the 109 questions'
+top-5 probes (cached query vectors, no API calls): **100 of 109 would be expanded** (78 answerable,
+22 unanswerable). So the app's "adaptive" route is in practice the full rewrite + rerank pipeline,
+with §24's ~4.5× latency on ~92% of questions. Which of the three conditions (distance ≤ 0.45,
+margin ≥ 0.05, source concentration ≥ 0.60) rejects most questions was not checked.
