@@ -523,9 +523,12 @@ def ask_with_sources(
         for c in chunks
     ]
     # Numbers index the prompt's passage order, so resolve them before
-    # align_answer_sources filters and reorders the list.
-    answer, sources = resolve_numbered_citations(answer, sources)
-    sources = align_answer_sources(answer, sources, historical_sources)
+    # align_answer_sources filters the list. Uncited passages stay available as
+    # a fallback in case the model named a current source instead of numbering it.
+    answer, cited = resolve_numbered_citations(answer, sources)
+    sources = align_answer_sources(
+        answer, cited or sources, [*sources, *historical_sources],
+    )
     return {
         "answer": answer,
         "sources": sources,

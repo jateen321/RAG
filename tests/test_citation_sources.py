@@ -158,6 +158,19 @@ class NumberedCitationTests(unittest.TestCase):
             ["bottom"],
         )
 
+    def test_two_cited_chunks_of_one_page_are_both_kept(self):
+        page = [
+            {"chunk_id": name, "source": "book.pdf", "page": 7, "source_type": "pdf"}
+            for name in ("a", "b", "uncited")
+        ]
+        answer, cited = resolve_numbered_citations("Fact ⟦2⟧ ⟦1⟧.", page)
+        aligned = align_answer_sources(answer, cited, page)
+
+        self.assertEqual(answer, "Fact ⟦book.pdf, Page 7⟧.")
+        self.assertEqual([source["chunk_id"] for source in aligned], ["b", "a"])
+        # Reloading a conversation aligns the stored list again.
+        self.assertEqual(align_answer_sources(answer, aligned), aligned)
+
     def test_hour_long_video_timestamp_round_trips(self):
         video = [{
             "chunk_id": "late", "source": "YouTube: Lecture [x]",

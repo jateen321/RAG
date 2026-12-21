@@ -19,6 +19,8 @@ _CITATION_CONTENT = re.compile(
 # A numbered citation as the prompt asks for it: "⟦3⟧". Gemini also combines
 # numbers despite the rule ("⟦1, 3⟧", "⟦2-4⟧"), so lists and ranges are read too.
 _NUMBERED_CITATION = re.compile(r"⟦\s*(\d+(?:\s*(?:,|-|–)\s*\d+)*)\s*⟧")
+# Markers side by side, separated by spaces only.
+_CITATION_RUN = re.compile(r"⟦[^⟦⟧\n]+⟧(?:[ \t]*⟦[^⟦⟧\n]+⟧)+")
 _NUMBER_PART = re.compile(r"(\d+)(?:\s*(?:-|–)\s*(\d+))?")
 
 
@@ -44,10 +46,10 @@ def resolve_numbered_citations(
 ) -> tuple[str, list[dict]]:
     """Rewrite "⟦n⟧" citations into "⟦source, locator⟧" for passage n.
 
-    Returns the rewritten answer and ``sources`` with the cited passages first,
-    in citation order. The label alone cannot tell two chunks of one page apart
-    (60% of indexed book pages hold several), and ``align_answer_sources`` takes
-    the first match, so this order is what keeps the exact cited chunk.
+    Returns the rewritten answer and the cited passages in citation order. The
+    label alone cannot tell two chunks of one page apart (60% of indexed book
+    pages hold several), so the caller needs this list to keep exactly the cited
+    ones. Neighbouring markers that become the same label are merged into one.
 
     A passage number only means something next to the list the prompt numbered,
     and that list is filtered and reordered after generation. Rewriting at once,
@@ -73,8 +75,11 @@ def resolve_numbered_citations(
         return " ".join(markers)
 
     text = _NUMBERED_CITATION.sub(rewrite, answer or "")
-    order = [*cited, *(i for i in range(len(sources)) if i not in cited)]
-    return text, [sources[i] for i in order]
+    text = _CITATION_RUN.sub(
+        lambda run: " ".join(dict.fromkeys(re.findall(r"⟦[^⟦⟧\n]+⟧", run.group()))),
+        text,
+    )
+    return text, [sources[i] for i in cited]
 
 
 def _normalized_name(value: object) -> str:
@@ -128,21 +133,24 @@ def align_answer_sources(
     """Return validated sources in citation order.
 
     Current retrieval results take precedence when both current and historical
-    metadata describe the same citation. If no citation can be matched, retain
-    the current results so an uncited answer still has supporting evidence.
+    metadata describe the same citation. Every current source on a cited page is
+    kept, because an answer can cite two chunks of one page; historical sources
+    were not chosen for this answer, so only the first match is taken. If no
+    citation can be matched, retain the current results so an uncited answer
+    still has supporting evidence.
     """
     current = list(current_sources or [])
-    candidates = [*current, *(historical_sources or [])]
+    historical = list(historical_sources or [])
     aligned = []
     seen = set()
     for token in _INLINE_CITATION.finditer(answer or ""):
         content = next(group for group in token.groups() if group is not None)
-        for source in candidates:
-            if not _matches(content, source):
-                continue
+        matches = [source for source in current if _matches(content, source)]
+        if not matches:
+            matches = [source for source in historical if _matches(content, source)][:1]
+        for source in matches:
             key = _source_key(source)
             if key not in seen:
                 aligned.append(source)
                 seen.add(key)
-            break
     return aligned or current

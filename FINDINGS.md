@@ -2493,7 +2493,8 @@ Out-of-range numbers stay visible. Passages use `⟦n⟧`, not `[n]`, because bo
 🟢 **Two problems found by measuring the index first (23,530 chunks):**
 - **5,179 of 8,702 book pages (60%) hold 2+ chunks**, so the rewritten label alone cannot say which chunk
   was cited. The helper also returns the sources with cited passages first, and alignment takes the first
-  match. Remaining limit: if two chunks of one page are both cited, only the first is kept.
+  match. Remaining limit: if two chunks of one page are both cited, only the first is kept
+  (🔴 not small: 25% of cited chunks, fixed in §87).
 - **52 of 1,330 YouTube chunks** have an `H:MM:SS` timestamp that neither citation regex accepted, so
   they could never become a marker. Fixed in both.
 
@@ -2504,3 +2505,40 @@ named citation instead of numbering a wrong passage. 283 tests pass, including t
 that had failed since `c9abb5e`.
 ⚪ **Not measured:** the old prompt on the same questions, so no improvement in rate is claimed; the
 app's rewrite + rerank route; and whether each cited passage *supports* its claim (faithfulness).
+
+## 87. Numbered citations on the first 52 questions: 108 / 108 valid, after fixing dropped same-page chunks (2026-12-22)
+
+🟢 **Run:** first 52 of `questions_v2.json` (19 easy, 19 hard, 14 unanswerable), direct top 5,
+`gemini-3.5-flash-lite`, one answer each. What to count was fixed before the run. Files
+`evaluation/results_live_citations.json`, `..._live_old_prompt.json` (not committed). The key's limit is
+per minute: 4 parallel calls hit 429 after 15 new answers; one start every 4.6 s had no errors.
+
+| check | result |
+|---|---|
+| citations in range, one number per pair | 108 / 108 |
+| answered (not declined) with no citation | 0 |
+| cites an expected source / page | easy 19 / 19, hard 18 / 19 |
+| wrong refusals | 1 (`arth-03-en-hard`: the page was not retrieved, so declining is right) |
+| unanswerable flagged insufficient | 12 / 14 |
+
+🔴→🟢 **18 of 73 distinct cited chunks (25%) were missing from the returned sources**, in 13 of 52
+answers: two chunks of one page get the same label and `align_answer_sources` kept only the first.
+§86 called this a small remaining limit; it was not. The helper now returns exactly the cited passages,
+alignment keeps every current match, and neighbouring identical labels merge. Replayed on the saved raw
+answers: 0 lost, 0 uncited added. Remaining limit: when both chunks of a page are cited in *different*
+sentences, each marker shows both.
+
+🟢 **Old prompt vs new, same 19 English questions and passages:** the server could not match **9 of 26** old
+named citations to any passage (all used the label's " · " separator, which only the frontend accepts), and
+15 of 26 fitted 2+ chunks. New: 0 of 36 unmatched, and each number names one chunk.
+
+🔴 **Rule 3 is not reliable: English questions sometimes get Hindi answers.** New prompt 4 / 19
+(`hist-03-en`, `hist-03-en-hard`, `unans-10-en`, `unans-12-en`), old prompt 2 / 19 (`hist-03-en-hard`,
+`arth-03-en`). So it predates this change; one sample each is too few to say whether it got worse.
+Hindi questions: 33 / 33 answered in Hindi. Not fixed.
+
+🟢 **Both "answered" unanswerables are answered by the old prompt too.** `unans-10-en` (infant vaccines) is
+a dataset defect: `Upayogi-Chikitsa.pdf` p25 does recommend smallpox vaccination in the first year (historical
+advice, unsafe to present as current). `unans-14-en` says there is no forecast, then lists traditional rain
+omens with citations, without setting the flag.
+⚪ **Not measured:** faithfulness. A valid citation shows the passage exists, not that it supports the claim.
