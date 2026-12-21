@@ -368,6 +368,10 @@ class ConversationHistoryTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         conversation_id = response.json()["conversation_id"]
+        timings = response.json()["timings"]
+        self.assertEqual(timings["total_s"], 1.25)
+        for step in ("history_s", "save_s", "request_total_s"):
+            self.assertIn(step, timings)
 
         history = self.client.get("/conversations")
         self.assertEqual(history.status_code, 200)

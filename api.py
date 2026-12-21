@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import threading
+import time
 from functools import wraps
 from inspect import signature
 from pathlib import Path
@@ -553,6 +554,7 @@ async def _answer_and_record(
         search_web,
     )
 
+    request_started = time.perf_counter()
     if conversation_id and not conversation_owner_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -575,6 +577,7 @@ async def _answer_and_record(
                 "image_mime_type": image_mime_type,
             }
         history = []
+        history_started = time.perf_counter()
         if conversation_id:
             from conversation_memory import MAX_HISTORY_EXCHANGES
 
@@ -583,6 +586,7 @@ async def _answer_and_record(
                 conversation_id, MAX_HISTORY_EXCHANGES,
                 conversation_owner_id,
             )
+        history_s = round(time.perf_counter() - history_started, 3)
         if use_web:
             result = await run_in_threadpool(
                 search_web,
@@ -602,6 +606,8 @@ async def _answer_and_record(
                 **image_kwargs,
                 **document_kwargs,
             )
+        timings = result.setdefault("timings", {})
+        timings["history_s"] = history_s
         image_result = None
         image_prompt = result.pop("image_prompt", "")
         if generate_image_requested:
@@ -609,8 +615,11 @@ async def _answer_and_record(
                 image_prompt = image_prompt_for_answer(question, result["answer"])
             if not image_prompt:
                 raise RuntimeError("No grounded image prompt was prepared.")
+            image_started = time.perf_counter()
             image_result = await run_in_threadpool(generate_image, image_prompt)
+            timings["image_generation_s"] = round(time.perf_counter() - image_started, 3)
         exchange_id = str(uuid4())
+        save_started = time.perf_counter()
         if conversation_owner_id:
             conversation_id = await run_in_threadpool(
                 record_exchange,
@@ -656,6 +665,10 @@ async def _answer_and_record(
                 "generated_image_url": f"/generated-images/{image_id}",
                 "generated_image_mime_type": image_result["image_mime_type"],
             })
+        # The engine's total_s (saved with the exchange) stops at generation;
+        # these cover the API work around it, up to just before the response.
+        timings["save_s"] = round(time.perf_counter() - save_started, 3)
+        timings["request_total_s"] = round(time.perf_counter() - request_started, 3)
         return response
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

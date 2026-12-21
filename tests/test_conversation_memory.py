@@ -89,6 +89,8 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertEqual(result["sources"][0]["source"], "book.pdf")
         self.assertTrue(result["retrieval"]["contextualized"])
         self.assertEqual(result["retrieval"]["query"], "What does the Bhagya book say?")
+        # The rewrite is an LLM call of its own, so it gets its own timer.
+        self.assertIn("contextualize_s", result["timings"])
         self.assertIn("previous assistant claims are not verified evidence", rag_engine.SYSTEM_PROMPT)
 
     def test_self_contained_question_skips_contextualizer(self):

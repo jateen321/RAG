@@ -405,7 +405,10 @@ def retrieve_adaptive_context(
 
     started = time.perf_counter()
     direct_top_k = top_k or TOP_K
-    direct_chunks = retrieve(question, top_k=direct_top_k, owner_id=owner_id)
+    direct_timings: dict = {}
+    direct_chunks = retrieve(
+        question, top_k=direct_top_k, owner_id=owner_id, timings=direct_timings,
+    )
     confidence = direct_confidence(direct_chunks)
     direct_finished = time.perf_counter()
     if confidence["confident"]:
@@ -421,6 +424,7 @@ def retrieve_adaptive_context(
             "route": "direct",
             "confidence": confidence,
             "timings": {
+                **direct_timings,
                 "query_planning_s": 0.0,
                 "vector_retrieval_s": round(direct_finished - started, 3),
                 "reranking_s": 0.0,
@@ -450,7 +454,8 @@ def retrieve_context(
     retrieve_kwargs = {"top_k": QUERY_RETRIEVAL_TOP_K}
     if owner_id is not None:
         retrieve_kwargs["owner_id"] = owner_id
-    result_lists = retrieve_many(queries, **retrieve_kwargs)
+    search_timings: dict = {}
+    result_lists = retrieve_many(queries, **retrieve_kwargs, timings=search_timings)
     retrieved_at = time.perf_counter()
     raw_candidate_count = sum(len(results) for results in result_lists)
     fused = reciprocal_rank_fusion(result_lists)
@@ -475,6 +480,7 @@ def retrieve_context(
         "context_character_count": sum(len(chunk.get("text", "")) for chunk in chunks),
         "adaptive": adaptive,
         "timings": {
+            **search_timings,
             "query_planning_s": round(planned_at - started, 3),
             "vector_retrieval_s": round(retrieved_at - planned_at, 3),
             "reranking_s": round(finished - retrieved_at, 3),

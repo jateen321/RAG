@@ -420,7 +420,9 @@ def ask_with_sources(
         if isinstance(source, dict)
     ]
     history = bounded_history(chat_history)
+    contextualize_started = time.perf_counter()
     retrieval_query = _contextualize_question(question, history)
+    contextualize_s = round(time.perf_counter() - contextualize_started, 3)
     if retrieval_result is not None:
         retrieval = retrieval_result
         chunks = retrieval["chunks"]
@@ -540,6 +542,7 @@ def ask_with_sources(
         },
         "timings": {
             **retrieval["timings"],
+            "contextualize_s": contextualize_s,
             "retrieval_s": round(retrieved_at - started, 3),
             "generation_s": round(finished - retrieved_at, 3),
             "total_s": round(finished - started, 3),

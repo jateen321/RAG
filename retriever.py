@@ -4,6 +4,8 @@ Retriever — Searches ChromaDB for relevant chunks given a query.
 Embeds the user's question using Gemini and finds the most similar chunks.
 """
 
+import time
+
 import chromadb
 import numpy as np
 from rich.console import Console
@@ -99,16 +101,34 @@ def _format_results(results: dict, query_index: int) -> list[dict]:
 
 def retrieve_many(
     queries: list[str], top_k: int = None, owner_id: OwnerScope = None,
+    timings: dict | None = None,
 ) -> list[list[dict]]:
-    """Retrieve one ranked list per query using one batched embedding call."""
+    """Retrieve one ranked list per query using one batched embedding call.
+
+    When ``timings`` is given, it receives ``embedding_s`` (the Gemini network
+    call) and ``vector_search_s`` (the local Chroma lookup) separately.
+    """
     if not queries:
         return []
     if top_k is None:
         top_k = TOP_K
 
+    embed_started = time.perf_counter()
     result = _client.models.embed_content(model=EMBEDDING_MODEL, contents=queries)
     query_embeddings = [embedding.values for embedding in result.embeddings]
+    search_started = time.perf_counter()
+    try:
+        return _search_collection(len(queries), query_embeddings, top_k, owner_id)
+    finally:
+        if timings is not None:
+            timings["embedding_s"] = round(search_started - embed_started, 3)
+            timings["vector_search_s"] = round(time.perf_counter() - search_started, 3)
 
+
+def _search_collection(
+    query_count: int, query_embeddings: list, top_k: int, owner_id: OwnerScope,
+) -> list[list[dict]]:
+    """Run one batched Chroma query for already-embedded queries."""
     with chroma_db_lock():
         client = chromadb.PersistentClient(path=CHROMA_DB_PATH)
         try:
@@ -116,7 +136,7 @@ def retrieve_many(
         except Exception:
             console.print("[red]❌ No indexed documents found![/red]")
             console.print("   Run: [bold]python app.py index <pdf_file>[/bold] first.")
-            return [[] for _ in queries]
+            return [[] for _ in range(query_count)]
 
         where = owner_where(owner_id)
         if where is None:
@@ -125,7 +145,7 @@ def retrieve_many(
             count = len(collection.get(where=where, include=[])["ids"])
         if count == 0:
             console.print("[red]❌ Database is empty. Index a PDF first.[/red]")
-            return [[] for _ in queries]
+            return [[] for _ in range(query_count)]
 
         results = collection.query(
             query_embeddings=query_embeddings,
@@ -133,7 +153,7 @@ def retrieve_many(
             **({"where": where} if where is not None else {}),
             include=["documents", "metadatas", "distances"],
         )
-    return [_format_results(results, i) for i in range(len(queries))]
+    return [_format_results(results, i) for i in range(query_count)]
 
 
 def _cosine_distance(left, right) -> float:
@@ -208,6 +228,7 @@ def retrieve_candidates(
 
 def retrieve(
     query: str, top_k: int = None, owner_id: OwnerScope = None,
+    timings: dict | None = None,
 ) -> list[dict]:
     """
     Retrieve the most relevant chunks for a given query.
@@ -222,5 +243,5 @@ def retrieve(
         'content_hash'
         Sorted by relevance (most relevant first).
     """
-    rows = retrieve_many([query], top_k=top_k, owner_id=owner_id)
+    rows = retrieve_many([query], top_k=top_k, owner_id=owner_id, timings=timings)
     return rows[0] if rows else []
