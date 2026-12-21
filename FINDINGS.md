@@ -2454,8 +2454,9 @@ It now has its own `contextualize_s`. `vector_retrieval_s` is also split into `e
 | **Request total** | **10.18 s** | **21.48 s** |
 
 The three LLM calls (planning, rerank, generation) take 87% of Q1 and 88% of Q2
-(93% counting Q2's rewrite call). The network
-embedding is ~4× the local Chroma search, not the 10× expected beforehand. Had Q1 taken the direct
-route (§82: rare in practice), skipping planning, the expanded embed + search and the rerank
-would have saved ~5.6 s of its 10.2 s.
+(93% counting Q2's rewrite call). The network embedding is ~4× the local Chroma search (Claude
+had guessed 10× before measuring).
 ⚪ Two questions only; Gemini latency varies a lot between calls (generation 3.95 s vs 10.15 s).
+⚪ Had Q1 taken the direct route (§82: rare in practice), skipping planning, the expanded
+embed + search and the rerank would remove ~5.6 s of its 10.2 s, assuming generation time does
+not change with the smaller direct-route context.
