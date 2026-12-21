@@ -2482,3 +2482,25 @@ video or book counts as a hit), so their 30 / 30 says "right source", not "right
 kept the original sentence, so another valid passage scores 0.
 ⚪ **0.779 is therefore a lower bound on answerable context, not a 22% failure rate.** The 11
 source-level questions have not been read to see whether a retrieved chunk answers them anyway.
+
+## 86. Gemini now cites passage numbers; the server turns them into source labels (2026-12-22)
+
+🟢 **Change:** passages are numbered in the prompt (`⟦1⟧ [book.pdf · … Page 82]:`) and rule 4 asks for
+`⟦n⟧`. `resolve_numbered_citations` rewrites each number to `⟦source, locator⟧` before
+`align_answer_sources` filters the list, so stored answers, history and the frontend keep one format.
+Out-of-range numbers stay visible. Passages use `⟦n⟧`, not `[n]`, because books contain their own `[1]`.
+
+🟢 **Two problems found by measuring the index first (23,530 chunks):**
+- **5,179 of 8,702 book pages (60%) hold 2+ chunks**, so the rewritten label alone cannot say which chunk
+  was cited. The helper also returns the sources with cited passages first, and alignment takes the first
+  match. Remaining limit: if two chunks of one page are both cited, only the first is kept.
+- **52 of 1,330 YouTube chunks** have an `H:MM:SS` timestamp that neither citation regex accepted, so
+  they could never become a marker. Fixed in both.
+
+🟢 **Live check, 6 questions** (`gemini-3.5-flash-lite`, direct top 5): 14 / 14 numbered citations were
+in range, one number per pair, and resolved to a source. The unanswerable question was declined. A
+"explain your previous answer in Hindi" turn, given unrelated passages on purpose, copied the earlier
+named citation instead of numbering a wrong passage. 283 tests pass, including the prompt contract test
+that had failed since `c9abb5e`.
+⚪ **Not measured:** the old prompt on the same questions, so no improvement in rate is claimed; the
+app's rewrite + rerank route; and whether each cited passage *supports* its claim (faithfulness).

@@ -15,7 +15,7 @@ from google.genai.errors import APIError, ServerError
 from rich.console import Console
 from rich.markup import escape
 
-from citation_sources import align_answer_sources
+from citation_sources import align_answer_sources, resolve_numbered_citations
 from config import IMAGE_MODEL, LLM_MODEL
 from conversation_memory import (
     bounded_history,
@@ -45,9 +45,10 @@ RULES:
 1. Ground claims in the passages above.
 2. If the supplied passages and any image attached to the current question do not contain enough information to answer, say so briefly, set insufficient_information to true, and stop. Otherwise set insufficient_information to false. Do not fill gaps from memory or the web.
 3. Choose the response language from the student's question alone, before considering the retrieved passages. Do not let the language of the passages, source titles, or cited text influence this choice. Use English when the question's grammatical framing is English, even if it contains Hindi or Sanskrit names or transliterated terms: for example, "Hi, what is Bhagya?" must receive an English answer. Use Hindi when the grammatical framing is Hindi, whether written in Devanagari or Roman script: for example, "Bhagya kya hai?" must receive a Hindi answer. If the student explicitly requests a response language, follow that request. For a genuinely mixed-language question without an explicit request, use the language of its main grammatical structure. After choosing, write the explanation in that language. Quote evidence in its original language, and translate it when it differs from the response language.
-4. <citation_rules>For every factual claim, cite only an exact source and locator from the retrieved passage labels. Use exactly one source and one locator inside each "⟦...⟧" pair; the locator may give the same page in Hindi and English, such as "पृष्ठ 116 / Page 116". If multiple passages support a claim, repeat the source in a separate citation for each page. Never put a second page, another source, or a list of locators inside one pair. Never invent a source or locator. Do not use numeric footnote markers such as "**1**", "[1]", or "(1)" as citations. The delimiters are machine-readable; do not explain them, and do not use ordinary parentheses as citations.
-<valid_example>चाणक्य के अनुसार, गुप्तचर राजा को प्रजा की स्थिति बताते थे ⟦Arthasastra.pdf, पृष्ठ 116 / Page 116⟧ ⟦Arthasastra.pdf, पृष्ठ 117 / Page 117⟧.</valid_example>
-<invalid_example>⟦Arthasastra.pdf, पृष्ठ 116 / Page 116, पृष्ठ 117 / Page 117⟧</invalid_example>
+4. <citation_rules>Every retrieved passage starts with its number, such as "⟦3⟧". For every factual claim, cite the number of the passage that supports it, written exactly as "⟦3⟧". Put exactly one number inside each "⟦...⟧" pair; if several passages support a claim, write a separate pair for each. Never write a source name, page, section, or timestamp inside the pair: the application adds them. Never use a number that no supplied passage has. The numbers belong to the current question only. When you repeat a claim from an earlier message and no current passage supports it, copy that message's "⟦source, locator⟧" citation exactly instead of giving it a number. Do not use "[1]", "(1)", "**1**", or ordinary parentheses as citations; passages may contain such markers as their own footnotes. The delimiters are machine-readable; do not explain them.
+<valid_example>चाणक्य के अनुसार, गुप्तचर राजा को प्रजा की स्थिति बताते थे ⟦2⟧ ⟦5⟧.</valid_example>
+<invalid_example>⟦2, 5⟧</invalid_example>
+<invalid_example>⟦Arthasastra.pdf, Page 116⟧ for a passage supplied with a number</invalid_example>
 </citation_rules>
 5. Use only the passages that bear on the question and ignore the rest; several unrelated books may be retrieved together. If two passages disagree, say so and cite both rather than silently picking one.
 6. Read through OCR damage where the meaning is clear, and quote damaged text as it appears rather than repairing it. If a passage is too corrupted to read with confidence, say that instead of guessing at what it meant.
@@ -133,26 +134,31 @@ def _chunk_label(chunk: dict) -> str:
     return f"{chunk['source']} · पृष्ठ {chunk['page']} / Page {chunk['page']}"
 
 
-def _format_retrieved_context(chunks: list[dict]) -> str:
-    """Format retrieved chunks once for both answer and image generation."""
+def _format_retrieved_context(chunks: list[dict], *, numbered: bool = False) -> str:
+    """Format retrieved chunks once for both answer and image generation.
+
+    ``numbered`` adds the "⟦n⟧" that rule 4 cites. Image prompts leave it off so
+    the numbers are not drawn into the picture.
+    """
     return "\n\n---\n\n".join(
-        f"[{_chunk_label(chunk)}]:\n{chunk['text']}" for chunk in chunks
+        f"{f'⟦{number}⟧ ' if numbered else ''}[{_chunk_label(chunk)}]:\n{chunk['text']}"
+        for number, chunk in enumerate(chunks, 1)
     )
 
 
 def _build_user_message(chunks: list[dict], question: str) -> str:
     """Build the grounding prompt. Shared by ``ask`` and ``ask_with_sources``.
 
-    Every passage is labelled with its SOURCE FILE as well as its page. Without
-    the filename the model receives several interchangeable "Page N" blocks that
-    may come from different books, so the page citations rule 4 asks for are
-    ambiguous across the corpus, and facts from unrelated documents can be
-    blended into one answer as though they shared a source.
+    Every passage carries the number rule 4 asks the model to cite, plus its
+    SOURCE FILE and page. Without the filename the model receives several
+    interchangeable blocks that may come from different books, and facts from
+    unrelated documents can be blended into one answer as though they shared a
+    source.
 
     This lives in one place because the two callers previously built the same
     prompt independently and had already drifted apart.
     """
-    context = _format_retrieved_context(chunks)
+    context = _format_retrieved_context(chunks, numbered=True)
     return f"""Context from indexed sources:
 
 {context}
@@ -365,6 +371,7 @@ def ask(question: str, chat_history: list = None, show_sources: bool = True) -> 
         _quota_guard(e)                  # 429/5xx → RuntimeError; else re-raised
 
     answer, _ = _document_answer(response)
+    answer, _ = resolve_numbered_citations(answer, chunks)
     return answer
 
 
@@ -515,6 +522,9 @@ def ask_with_sources(
         }
         for c in chunks
     ]
+    # Numbers index the prompt's passage order, so resolve them before
+    # align_answer_sources filters and reorders the list.
+    answer, sources = resolve_numbered_citations(answer, sources)
     sources = align_answer_sources(answer, sources, historical_sources)
     return {
         "answer": answer,

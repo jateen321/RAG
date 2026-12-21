@@ -106,7 +106,7 @@ NUMBERED_SOURCES = [
 
 class NumberedCitationTests(unittest.TestCase):
     def test_each_source_type_becomes_its_canonical_label(self):
-        answer = resolve_numbered_citations("A ⟦1⟧. B ⟦2⟧. C ⟦3⟧.", NUMBERED_SOURCES)
+        answer, _ = resolve_numbered_citations("A ⟦1⟧. B ⟦2⟧. C ⟦3⟧.", NUMBERED_SOURCES)
 
         self.assertEqual(
             answer,
@@ -115,7 +115,7 @@ class NumberedCitationTests(unittest.TestCase):
         )
 
     def test_rewritten_citations_round_trip_through_alignment(self):
-        answer = resolve_numbered_citations("Fact ⟦3⟧ then ⟦1⟧.", NUMBERED_SOURCES)
+        answer, _ = resolve_numbered_citations("Fact ⟦3⟧ then ⟦1⟧.", NUMBERED_SOURCES)
 
         self.assertEqual(
             [source["chunk_id"] for source in align_answer_sources(answer, NUMBERED_SOURCES)],
@@ -124,16 +124,16 @@ class NumberedCitationTests(unittest.TestCase):
 
     def test_lists_and_ranges_expand_to_one_marker_per_passage(self):
         self.assertEqual(
-            resolve_numbered_citations("⟦1, 3⟧", NUMBERED_SOURCES),
+            resolve_numbered_citations("⟦1, 3⟧", NUMBERED_SOURCES)[0],
             "⟦panchatantra.pdf, Page 82⟧ ⟦YouTube: Milk lesson [abc], Timestamp 16:46⟧",
         )
         self.assertEqual(
-            resolve_numbered_citations("⟦1-2⟧", NUMBERED_SOURCES),
+            resolve_numbered_citations("⟦1-2⟧", NUMBERED_SOURCES)[0],
             "⟦panchatantra.pdf, Page 82⟧ ⟦notes.md, Document section 4⟧",
         )
 
     def test_out_of_range_number_stays_visible_and_unverified(self):
-        answer = resolve_numbered_citations("Claim ⟦2, 9⟧ and ⟦0⟧.", NUMBERED_SOURCES)
+        answer, _ = resolve_numbered_citations("Claim ⟦2, 9⟧ and ⟦0⟧.", NUMBERED_SOURCES)
 
         self.assertEqual(answer, "Claim ⟦notes.md, Document section 4⟧ ⟦9⟧ and ⟦0⟧.")
         self.assertEqual(
@@ -144,7 +144,37 @@ class NumberedCitationTests(unittest.TestCase):
     def test_named_legacy_citation_is_left_untouched(self):
         answer = "Old ⟦panchatantra.pdf, पृष्ठ 82 / Page 82⟧."
 
-        self.assertEqual(resolve_numbered_citations(answer, NUMBERED_SOURCES), answer)
+        self.assertEqual(resolve_numbered_citations(answer, NUMBERED_SOURCES)[0], answer)
+
+    def test_the_exact_cited_chunk_wins_over_another_on_the_same_page(self):
+        same_page = [
+            {"chunk_id": "top", "source": "book.pdf", "page": 7, "source_type": "pdf"},
+            {"chunk_id": "bottom", "source": "book.pdf", "page": 7, "source_type": "pdf"},
+        ]
+        answer, ordered = resolve_numbered_citations("Fact ⟦2⟧.", same_page)
+
+        self.assertEqual(
+            [source["chunk_id"] for source in align_answer_sources(answer, ordered)],
+            ["bottom"],
+        )
+
+    def test_hour_long_video_timestamp_round_trips(self):
+        video = [{
+            "chunk_id": "late", "source": "YouTube: Lecture [x]",
+            "timestamp": "1:00:22", "source_type": "youtube",
+        }, {"chunk_id": "other", "source": "book.pdf", "page": 1}]
+        answer, ordered = resolve_numbered_citations("Fact ⟦1⟧.", video)
+
+        self.assertEqual(
+            [source["chunk_id"] for source in align_answer_sources(answer, ordered)],
+            ["late"],
+        )
+
+    def test_devanagari_digits_are_read(self):
+        self.assertEqual(
+            resolve_numbered_citations("तथ्य ⟦१⟧।", NUMBERED_SOURCES)[0],
+            "तथ्य ⟦panchatantra.pdf, Page 82⟧।",
+        )
 
 
 if __name__ == "__main__":

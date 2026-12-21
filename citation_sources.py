@@ -11,7 +11,7 @@ _INLINE_CITATION = re.compile(
 _CITATION_CONTENT = re.compile(
     r"^(.+),\s*(?:(?:(?:Page|पृष्ठ|पेज)\s+(\d+)"
     r"(?:\s*/\s*(?:Page|पृष्ठ|पेज)\s+\2)?|Document section\s+(\d+))"
-    r"|Timestamp\s+(\d{1,2}:\d{2})|(Web))$",
+    r"|Timestamp\s+(\d{1,2}:\d{2}(?::\d{2})?)|(Web))$",
     re.IGNORECASE,
 )
 
@@ -39,8 +39,15 @@ def _canonical_citation(source: dict) -> str:
     return f"⟦{name}, {locator}⟧"
 
 
-def resolve_numbered_citations(answer: str, sources: list[dict]) -> str:
+def resolve_numbered_citations(
+    answer: str, sources: list[dict],
+) -> tuple[str, list[dict]]:
     """Rewrite "⟦n⟧" citations into "⟦source, locator⟧" for passage n.
+
+    Returns the rewritten answer and ``sources`` with the cited passages first,
+    in citation order. The label alone cannot tell two chunks of one page apart
+    (60% of indexed book pages hold several), and ``align_answer_sources`` takes
+    the first match, so this order is what keeps the exact cited chunk.
 
     A passage number only means something next to the list the prompt numbered,
     and that list is filtered and reordered after generation. Rewriting at once,
@@ -49,6 +56,8 @@ def resolve_numbered_citations(answer: str, sources: list[dict]) -> str:
     A number outside 1..len(sources) stays visible as written, so an invented
     citation is never shown as verified evidence.
     """
+    cited: dict[int, None] = {}
+
     def rewrite(token: re.Match) -> str:
         markers = []
         for part in _NUMBER_PART.finditer(token.group(1)):
@@ -57,12 +66,15 @@ def resolve_numbered_citations(answer: str, sources: list[dict]) -> str:
             numbers = range(start, end + 1) if start <= end <= len(sources) else [start, end]
             for number in dict.fromkeys(numbers):
                 if 1 <= number <= len(sources):
+                    cited[number - 1] = None
                     markers.append(_canonical_citation(sources[number - 1]))
                 else:
                     markers.append(f"⟦{number}⟧")
         return " ".join(markers)
 
-    return _NUMBERED_CITATION.sub(rewrite, answer or "")
+    text = _NUMBERED_CITATION.sub(rewrite, answer or "")
+    order = [*cited, *(i for i in range(len(sources)) if i not in cited)]
+    return text, [sources[i] for i in order]
 
 
 def _normalized_name(value: object) -> str:
