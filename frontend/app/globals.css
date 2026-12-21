@@ -225,6 +225,13 @@ div.document-card:hover { border-color: transparent; background: transparent; }
 .answer-heading { display: flex; align-items: baseline; justify-content: space-between; min-height: 29px; }
 .answer-heading strong { font-family: Georgia, serif; font-size: 14px; }
 .answer-heading small { color: #95988f; font-size: 9px; }
+/* Admin-only per-step latency, collapsed by default under the answer heading. */
+.latency-breakdown { margin: 2px 0 10px; color: var(--muted); font-size: 11px; }
+.latency-breakdown summary { cursor: pointer; width: fit-content; }
+.latency-breakdown table { margin-top: 6px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.latency-breakdown th, .latency-breakdown td { padding: 3px 12px 3px 0; border-bottom: 1px solid var(--line); }
+.latency-breakdown th { color: var(--ink); font-weight: 500; text-align: left; }
+.latency-breakdown td { text-align: right; }
 /* No white-space: pre-wrap. It used to supply the paragraph breaks when the
    answer was one raw text node; now that AnswerMarkdown emits real <p>/<ul>
    elements, keeping it would also honour every newline *inside* a block and

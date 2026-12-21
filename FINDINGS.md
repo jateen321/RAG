@@ -2430,3 +2430,32 @@ although the pipeline returned 6.01 chunks on average against 5.
 reading is "no gain at 13× latency", not "the pipeline is worse". Answer quality and refusals on the
 23 unanswerables, where reranking might matter, were not measured (needs `--generate`).
 **Recommendation:** expand far less often (the router expands 100 / 109, §82). Not changed yet.
+
+## 84. Per-step latency: LLM calls dominate; the follow-up rewrite was hidden in `retrieval_s` (2026-12-21)
+
+🟢 **Repo-verified:** `rag_engine.ask_with_sources` started its clock before
+`_contextualize_question`, so on follow-ups the rewrite LLM call was silently counted as retrieval.
+It now has its own `contextualize_s`. `vector_retrieval_s` is also split into `embedding_s`
+(Gemini) and `vector_search_s` (Chroma), and the API adds `history_s`, `image_generation_s`,
+`save_s` and `request_total_s`. Admins see the breakdown under each live answer.
+
+🟢 **Observed** (2 live questions in the dev app, both on the expanded route):
+
+| Step | Q1 (first question) | Q2 (follow-up) |
+|---|---|---|
+| Follow-up check / rewrite | 1 ms (no LLM call) | **1.14 s** |
+| Direct probe | 640 ms | 765 ms |
+| Query planning (LLM) | 3.78 s | 4.94 s |
+| Embed queries (Gemini) | 543 ms | 587 ms |
+| Vector search (Chroma) | 126 ms | 133 ms |
+| Fuse + rerank (LLM) | 1.13 s | 3.74 s |
+| Generate answer (LLM) | 3.95 s | 10.15 s |
+| Untimed remainder | 3 ms | 4 ms |
+| **Request total** | **10.18 s** | **21.48 s** |
+
+The three LLM calls (planning, rerank, generation) take 87% of Q1 and 88% of Q2
+(93% counting Q2's rewrite call). The network
+embedding is ~4× the local Chroma search, not the 10× expected beforehand. Had Q1 taken the direct
+route (§82: rare in practice), skipping planning, the expanded embed + search and the rerank
+would have saved ~5.6 s of its 10.2 s.
+⚪ Two questions only; Gemini latency varies a lot between calls (generation 3.95 s vs 10.15 s).

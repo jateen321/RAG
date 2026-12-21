@@ -113,10 +113,13 @@ type RetrievalDiagnostics = {
   source_concentration?: number;
 };
 
+// Per-step latencies in seconds, as the API reports them (keys ending in _s).
+type Timings = Partial<Record<string, number>>;
+
 type AskResponse = {
   answer: string;
   sources?: Source[];
-  timings?: { total_s?: number };
+  timings?: Timings;
   conversation_id?: string | null;
   exchange_id?: string;
   answer_basis?: 'documents' | 'web';
@@ -133,6 +136,7 @@ type Conversation = {
   answer?: string;
   sources?: Source[];
   totalSeconds?: number;
+  timings?: Timings;
   pending?: boolean;
   error?: string;
   answerBasis?: 'documents' | 'web';
@@ -232,6 +236,51 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     throw new RequestError(message, response.status, response.headers.get('X-RateLimit-Reason'));
   }
   return payload as T;
+}
+
+// Leaf steps in the order they run. Aggregates (retrieval_s, vector_retrieval_s,
+// total_s) are left out so no time is counted twice.
+const LATENCY_STEPS: Array<[key: string, label: string]> = [
+  ['history_s', 'Load chat history'],
+  ['contextualize_s', 'Follow-up check (LLM rewrite if needed)'],
+  ['direct_probe_s', 'Direct probe (embed + search)'],
+  ['query_planning_s', 'Plan queries (LLM)'],
+  ['embedding_s', 'Embed query (Gemini)'],
+  ['vector_search_s', 'Vector search (Chroma)'],
+  ['reranking_s', 'Fuse + rerank (LLM)'],
+  ['generation_s', 'Generate answer (LLM)'],
+  ['image_generation_s', 'Generate image'],
+  ['save_s', 'Save to history'],
+];
+
+function formatLatency(seconds: number) {
+  return seconds < 1 ? `${Math.round(seconds * 1000)} ms` : `${seconds.toFixed(2)} s`;
+}
+
+function LatencyBreakdown({ timings, route, web }: { timings: Timings; route?: string; web: boolean }) {
+  const total = timings.request_total_s ?? timings.total_s;
+  if (total == null) return null;
+  const rows = LATENCY_STEPS
+    .filter(([key]) => (timings[key] ?? 0) > 0)
+    .map(([key, label]) => [key === 'generation_s' && web ? 'Web search + answer (LLM)' : label, timings[key] as number] as const);
+  const other = total - rows.reduce((sum, [, seconds]) => sum + seconds, 0);
+  if (other >= 0.001) rows.push(['Other (untimed)', other]);
+  return (
+    <details className="latency-breakdown">
+      <summary>Latency breakdown · {formatLatency(total)}{route ? ` · ${route} route` : ''}</summary>
+      <table>
+        <tbody>
+          {rows.map(([label, seconds]) => (
+            <tr key={label}>
+              <th scope="row">{label}</th>
+              <td>{formatLatency(seconds)}</td>
+              <td>{Math.round((seconds / total) * 100)}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
 }
 
 function BookIcon({ youtube = false }: { youtube?: boolean }) {
@@ -545,6 +594,7 @@ export default function ChatWorkspace() {
         answer: data.answer,
         sources: data.sources ?? [],
         totalSeconds: data.timings?.total_s,
+        timings: data.timings,
         answerBasis: data.answer_basis,
         retrieval: data.retrieval,
         generatedImageUrl: data.generated_image_id ? generatedImageUrl(data.generated_image_id) : undefined,
@@ -585,6 +635,7 @@ export default function ChatWorkspace() {
       answer: undefined,
       sources: undefined,
       totalSeconds: undefined,
+      timings: undefined,
       answerBasis: undefined,
       retrieval: undefined,
       generatedImageUrl: undefined,
@@ -603,6 +654,7 @@ export default function ChatWorkspace() {
         answer: data.answer,
         sources: data.sources ?? [],
         totalSeconds: data.timings?.total_s,
+        timings: data.timings,
         answerBasis: data.answer_basis,
         retrieval: data.retrieval,
         generatedImageUrl: data.generated_image_id ? generatedImageUrl(data.generated_image_id) : undefined,
@@ -1176,6 +1228,7 @@ export default function ChatWorkspace() {
                   <div className="assistant-badge">स</div>
                   <div className="answer-content">
                     <div className="answer-heading"><strong>Gyaan Sarthi</strong>{message.totalSeconds != null && <small>{message.totalSeconds.toFixed(1)}s · {message.sources?.length ?? 0} sources</small>}</div>
+                    {isAdmin && message.timings && <LatencyBreakdown timings={message.timings} route={message.retrieval?.route} web={message.answerBasis === 'web'} />}
                     {message.pending && <LoadingAnswer web={message.answerBasis === 'web'} />}
                     {message.error && <div className="answer-error"><strong>I couldn’t answer that.</strong><p>{message.error}</p><button type="button" onClick={() => void ask(message.question, undefined, { useWeb: Boolean(message.requestedWeb), generateImage: Boolean(message.requestedImage) })}>Try again</button></div>}
                     {message.answer && <AnswerMarkdown text={message.answer} sources={message.sources} onCitationClick={(source) => openCitation(source as Source)} />}
