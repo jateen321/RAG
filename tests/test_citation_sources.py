@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from citation_sources import align_answer_sources
+from citation_sources import align_answer_sources, resolve_numbered_citations
 from conversation_memory import needs_contextualization
 from conversation_store import get_conversation, get_recent_history, record_exchange
 
@@ -90,6 +90,61 @@ class CitationSourceAlignmentTests(unittest.TestCase):
             )
             history = get_recent_history(database, conversation_id)
             self.assertEqual(history[1]["sources"], [source])
+
+
+NUMBERED_SOURCES = [
+    {"chunk_id": "pdf", "source": "panchatantra.pdf", "page": 82, "source_type": "pdf"},
+    {"chunk_id": "txt", "source": "notes.md", "page": 4, "source_type": "markdown"},
+    {
+        "chunk_id": "video",
+        "source": "YouTube: Milk lesson [abc]",
+        "timestamp": "16:46",
+        "source_type": "youtube",
+    },
+]
+
+
+class NumberedCitationTests(unittest.TestCase):
+    def test_each_source_type_becomes_its_canonical_label(self):
+        answer = resolve_numbered_citations("A ⟦1⟧. B ⟦2⟧. C ⟦3⟧.", NUMBERED_SOURCES)
+
+        self.assertEqual(
+            answer,
+            "A ⟦panchatantra.pdf, Page 82⟧. B ⟦notes.md, Document section 4⟧. "
+            "C ⟦YouTube: Milk lesson [abc], Timestamp 16:46⟧.",
+        )
+
+    def test_rewritten_citations_round_trip_through_alignment(self):
+        answer = resolve_numbered_citations("Fact ⟦3⟧ then ⟦1⟧.", NUMBERED_SOURCES)
+
+        self.assertEqual(
+            [source["chunk_id"] for source in align_answer_sources(answer, NUMBERED_SOURCES)],
+            ["video", "pdf"],
+        )
+
+    def test_lists_and_ranges_expand_to_one_marker_per_passage(self):
+        self.assertEqual(
+            resolve_numbered_citations("⟦1, 3⟧", NUMBERED_SOURCES),
+            "⟦panchatantra.pdf, Page 82⟧ ⟦YouTube: Milk lesson [abc], Timestamp 16:46⟧",
+        )
+        self.assertEqual(
+            resolve_numbered_citations("⟦1-2⟧", NUMBERED_SOURCES),
+            "⟦panchatantra.pdf, Page 82⟧ ⟦notes.md, Document section 4⟧",
+        )
+
+    def test_out_of_range_number_stays_visible_and_unverified(self):
+        answer = resolve_numbered_citations("Claim ⟦2, 9⟧ and ⟦0⟧.", NUMBERED_SOURCES)
+
+        self.assertEqual(answer, "Claim ⟦notes.md, Document section 4⟧ ⟦9⟧ and ⟦0⟧.")
+        self.assertEqual(
+            [source["chunk_id"] for source in align_answer_sources(answer, NUMBERED_SOURCES)],
+            ["txt"],
+        )
+
+    def test_named_legacy_citation_is_left_untouched(self):
+        answer = "Old ⟦panchatantra.pdf, पृष्ठ 82 / Page 82⟧."
+
+        self.assertEqual(resolve_numbered_citations(answer, NUMBERED_SOURCES), answer)
 
 
 if __name__ == "__main__":

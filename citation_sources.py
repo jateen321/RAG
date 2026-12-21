@@ -16,6 +16,55 @@ _CITATION_CONTENT = re.compile(
 )
 
 
+# A numbered citation as the prompt asks for it: "⟦3⟧". Gemini also combines
+# numbers despite the rule ("⟦1, 3⟧", "⟦2-4⟧"), so lists and ranges are read too.
+_NUMBERED_CITATION = re.compile(r"⟦\s*(\d+(?:\s*(?:,|-|–)\s*\d+)*)\s*⟧")
+_NUMBER_PART = re.compile(r"(\d+)(?:\s*(?:-|–)\s*(\d+))?")
+
+
+def _canonical_citation(source: dict) -> str:
+    """Return the self-describing "⟦source, locator⟧" form for one passage.
+
+    It must round-trip through ``_matches`` here and ``citedSources`` in the
+    frontend, so it uses their "name, locator" comma form, not the " · "
+    separator of the prompt's passage labels.
+    """
+    name = source.get("source")
+    if source.get("source_type") == "youtube":
+        locator = f"Timestamp {source.get('timestamp') or '0:00'}"
+    elif source.get("source_type") in {"text", "markdown"}:
+        locator = f"Document section {source.get('page')}"
+    else:
+        locator = f"Page {source.get('page')}"
+    return f"⟦{name}, {locator}⟧"
+
+
+def resolve_numbered_citations(answer: str, sources: list[dict]) -> str:
+    """Rewrite "⟦n⟧" citations into "⟦source, locator⟧" for passage n.
+
+    A passage number only means something next to the list the prompt numbered,
+    and that list is filtered and reordered after generation. Rewriting at once,
+    while ``sources`` is still in prompt order, stores citations that stay
+    correct on reload and when the answer is sent back as conversation history.
+    A number outside 1..len(sources) stays visible as written, so an invented
+    citation is never shown as verified evidence.
+    """
+    def rewrite(token: re.Match) -> str:
+        markers = []
+        for part in _NUMBER_PART.finditer(token.group(1)):
+            start = int(part.group(1))
+            end = int(part.group(2) or start)
+            numbers = range(start, end + 1) if start <= end <= len(sources) else [start, end]
+            for number in dict.fromkeys(numbers):
+                if 1 <= number <= len(sources):
+                    markers.append(_canonical_citation(sources[number - 1]))
+                else:
+                    markers.append(f"⟦{number}⟧")
+        return " ".join(markers)
+
+    return _NUMBERED_CITATION.sub(rewrite, answer or "")
+
+
 def _normalized_name(value: object) -> str:
     return str(value or "").strip().replace("\\", "/").rsplit("/", 1)[-1].casefold()
 
