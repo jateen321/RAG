@@ -2460,3 +2460,25 @@ had guessed 10× before measuring).
 ⚪ Had Q1 taken the direct route (§82: rare in practice), skipping planning, the expanded
 embed + search and the rerank would remove ~5.6 s of its 10.2 s, assuming generation time does
 not change with the smaller direct-route context.
+
+## 85. Hit rate 0.953 vs evidence recall 0.779: most of the gap is source-level scoring (2026-12-22)
+
+🟢 **Computed from saved files, no new run** (`results_20261220_k5_direct_v2.json`, 86 answerable,
+top 5). Every question has one evidence sentence, so evidence recall here is simply "was that
+sentence in the top 5?".
+
+| group | n | hit rate | evidence recall |
+|---|---|---|---|
+| all | 86 | 0.953 (82) | **0.779** (67) |
+| easy | 22 | 1.000 (22) | 0.909 (20) |
+| hard | 64 | 0.938 (60) | **0.734** (47) |
+| 19 easy twins / 19 hard twins | 19 / 19 | 1.000 / 0.947 | 1.000 / 0.947 |
+| `match: page` | 56 | 0.929 (52) | 0.857 (48) |
+| `match: source` | 30 | **1.000** (30) | **0.633** (19) |
+
+🟢 **15 questions hit without their evidence sentence.** 11 are `match: source` (any chunk of the right
+video or book counts as a hit), so their 30 / 30 says "right source", not "right passage". The other 4
+(`manu-02-en`, `aip-01-en`, `dhs-03-en`, `gita-07-en`) had pages added in §77 while `evidence`
+kept the original sentence, so another valid passage scores 0.
+⚪ **0.779 is therefore a lower bound on answerable context, not a 22% failure rate.** The 11
+source-level questions have not been read to see whether a retrieved chunk answers them anyway.
