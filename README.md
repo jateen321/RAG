@@ -529,8 +529,22 @@ python evaluate.py --top-k 10           # sweep k to see where recall saturates
 python evaluate.py --output evaluation/results_myrun.json
 python evaluate.py --retrieval-mode pipeline --output evaluation/results_pipeline.json
 python evaluate.py --retrieval-mode adaptive --output evaluation/results_adaptive.json
-python evaluate.py --generate           # ALSO generate answers (costs LLM calls)
+python evaluate.py --generate           # ALSO generate answers; prefer evaluate_answers.py below
 ```
+
+Answers have their own command, split so that scoring never costs an API call:
+
+```bash
+python evaluate_answers.py generate --limit 52   # call Gemini, saving after every answer
+python evaluate_answers.py score --limit 52      # score the saved file, no API calls
+```
+
+`generate` skips saved answers, so after a quota error run the same command again (wait a
+minute for a per-minute limit, or change the key for a daily one). Leave out `--limit` for
+the whole dataset. Answers made with another model, prompt or retrieval setting need their
+own `--answers` file. `score` re-resolves citations from Gemini's original text, so it also
+tests changes to the citation code. Prefer it to `evaluate.py --generate`, which saves only
+at the end and whose `citation_accuracy` cannot pass questions without an expected page.
 
 > ⚠️ `evaluate.py` does **not** read `TOP_K` from `config.py` — its `--top-k` default
 > is hardcoded to 5. Changing `config.TOP_K` alters the app's behaviour but not the
@@ -600,10 +614,10 @@ questions, but it does not dominate the simpler baseline: overall rank quality i
 and retrieval is about 4.54× slower. Treat it as a precision/context tradeoff pending
 answer-quality evaluation, not as an unconditional robustness improvement.
 
-> ⚠️ **Answer quality is unmeasured.** `--generate` has never been run, so there are no
-> citation, keyword-recall, or refusal numbers. Retrieval being sound says nothing about
-> whether the model fabricates — and this corpus is mostly famous texts the model already
-> knows, which is precisely the risk `--generate` would test.
+> ⚠️ **Faithfulness is unmeasured.** `evaluate_answers.py score` checks that citations point
+> to real, expected passages, and that unanswerable questions are declined. It does not check
+> that a passage supports the claim citing it. That matters here: this corpus is mostly famous
+> texts the model already knows, so it could answer from memory.
 
 Measured results, and which of them are reproducible from this repository versus
 carried over from a separate session, are tracked in **[FINDINGS.md](FINDINGS.md)**.
@@ -646,6 +660,7 @@ RAG/
 ├── rag_engine.py       # Grounded text, web, and image generation
 ├── conversation_store.py # Persistent conversation and generated-image metadata
 ├── evaluate.py         # Retrieval evaluation harness (hit rate, MRR, source precision)
+├── evaluate_answers.py # Resumable answer generation + offline citation/refusal scoring
 ├── requirements.txt    # Python dependencies (direct only)
 ├── .env                # Your API key (private, not in git)
 ├── .env.example        # Template for .env

@@ -2542,3 +2542,14 @@ a dataset defect: `Upayogi-Chikitsa.pdf` p25 does recommend smallpox vaccination
 advice, unsafe to present as current). `unans-14-en` says there is no forecast, then lists traditional rain
 omens with citations, without setting the flag.
 ⚪ **Not measured:** faithfulness. A valid citation shows the passage exists, not that it supports the claim.
+
+## 88. `evaluate_answers.py`: answer evaluation split into resumable `generate` and offline `score` (2026-12-22)
+
+🟢 **Why split:** §87's 25% bug was fixed and rechecked for free because Gemini's raw text and passages
+had been saved. `generate` stores exactly those after every answer; `score` re-resolves citations with the
+current code. `evaluate.py --generate` does neither: it saves only at the end, and its `citation_accuracy`
+can never pass the 30 of 86 answerable questions without an expected page and ignores the book name.
+🟢 **Verified:** 10 offline tests (quota failure keeps saved answers, rerun resumes, settings never mix);
+live `--limit 54` skipped the 52 §87 answers and generated 2. Scores on the 52 match §87.
+⚪ `score` reports **91** citations where §87 counted **108**: neighbouring numbers that become the same page
+label are now merged into one marker. Compare runs only when both used the same counter.

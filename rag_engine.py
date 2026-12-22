@@ -385,6 +385,7 @@ def ask_with_sources(
     image_mime_type: str | None = None,
     prepare_image_prompt: bool = False,
     owner_id: str | None = None,
+    include_raw: bool = False,
 ) -> dict:
     """
     Answer a question and return the answer, its sources, and phase timings.
@@ -409,6 +410,9 @@ def ask_with_sources(
         image_mime_type: MIME type for ``image_data``.
         prepare_image_prompt: Build an internal image prompt from the same
             retrieved chunks without running retrieval a second time.
+        include_raw: Also return ``raw_answer``, the model's text before its
+            numbered citations are resolved. For evaluation only: the API
+            returns this dict to the browser.
 
     Returns:
         {"answer": str,
@@ -525,12 +529,14 @@ def ask_with_sources(
     # Numbers index the prompt's passage order, so resolve them before
     # align_answer_sources filters the list. Uncited passages stay available as
     # a fallback in case the model named a current source instead of numbering it.
+    raw_answer = answer
     answer, cited = resolve_numbered_citations(answer, sources)
     sources = align_answer_sources(
         answer, cited or sources, [*sources, *historical_sources],
     )
     return {
         "answer": answer,
+        **({"raw_answer": raw_answer} if include_raw else {}),
         "sources": sources,
         "answer_basis": "documents",
         "insufficient_information": insufficient,
