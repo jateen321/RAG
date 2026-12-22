@@ -2689,3 +2689,28 @@ fewer words, two lose content. `upay-01-hi` gives 6 cough remedies instead of 10
 
 🔴 `maha17-01-en` now opens with "the passages do not specify who fell first", then lists the falls in order. More careful than
 the old answer, less useful. The missing sentence is a retrieval problem, not a prompt one.
+
+## 93. New server (Amazon Linux 2023): Docker comes from Amazon, Compose does not (2026-12-22)
+
+The new server is x86_64 with 2 CPUs, 3.9 GB RAM and a 30 GB disk. Images built for the old ARM server will not run on it.
+
+🟢 **Amazon's packages give Docker 25.0.18, Git 2.50.1 and an old Buildx (0.12.2), but no Compose.** `docker compose` did not exist,
+and both `docker-compose.production.yml` and `deploy/release.sh` need it. Installed from Docker's GitHub releases, after matching
+each sha256 with the published one: Compose v5.8.1 and Buildx v0.39.1, in `/usr/local/lib/docker/cli-plugins`.
+
+🟢 **Docker 25 works with both.** Two throwaway containers copied the app's pattern (`depends_on` with `service_healthy`):
+
+| time | event |
+|---|---|
+| 04:44:48.7 | backend started |
+| 04:44:53.7 | backend ready |
+| 04:44:54.5 | frontend started |
+
+The frontend waited about 6 seconds for "healthy", not just "started". Test containers, images and folders were removed.
+
+⚪ Not tested: the app's own images on this server, a reboot, or whether the old Buildx would have been enough.
+
+🔴 `deploy/README.md` still describes Ubuntu, the `ubuntu` user and a `.pem` key. None of these apply here.
+
+🔴 Two of my connections hung after their commands. The test's own timestamps show it took seconds, but the connection stayed open
+for minutes. Cause unknown. A fresh connection worked (3 s), so check the server from a new one before running anything again.
