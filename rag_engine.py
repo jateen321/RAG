@@ -25,6 +25,7 @@ from llm_client import get_client
 # Keep the historical local name so existing callers/tests remain stable while
 # document conversations use the adaptive direct-probe/expanded-retrieval path.
 from retrieval_pipeline import retrieve_adaptive_context as retrieve_context
+from question_language import answer_language_instruction, missing_information_message
 
 console = Console()
 logger = logging.getLogger(__name__)
@@ -44,7 +45,7 @@ SYSTEM_PROMPT = """You are a study assistant for a library of indexed documents 
 RULES:
 1. Ground claims in the passages above.
 2. If the supplied passages and any image attached to the current question do not contain enough information to answer, say so briefly, set insufficient_information to true, and stop. Otherwise set insufficient_information to false. Do not fill gaps from memory or the web.
-3. Choose the response language from the student's question alone, before considering the retrieved passages. Do not let the language of the passages, source titles, or cited text influence this choice. Use English when the question's grammatical framing is English, even if it contains Hindi or Sanskrit names or transliterated terms: for example, "Hi, what is Bhagya?" must receive an English answer. Use Hindi when the grammatical framing is Hindi, whether written in Devanagari or Roman script: for example, "Bhagya kya hai?" must receive a Hindi answer. If the student explicitly requests a response language, follow that request. For a genuinely mixed-language question without an explicit request, use the language of its main grammatical structure. After choosing, write the explanation in that language. Quote evidence in its original language, and translate it when it differs from the response language.
+3. The application has already chosen the answer language from the student's question. Follow the "ANSWER LANGUAGE" line at the end of the current message. The language of the passages, source titles, or earlier messages must not change it. Unless that line says otherwise, quote evidence in its original language and translate it when it differs from the answer language.
 4. <citation_rules>Every retrieved passage starts with its number, such as "⟦3⟧". For every factual claim, cite the number of the passage that supports it, written exactly as "⟦3⟧". Put exactly one number inside each "⟦...⟧" pair; if several passages support a claim, write a separate pair for each. Never write a source name, page, section, or timestamp inside the pair: the application adds them. Never use a number that no supplied passage has. The numbers belong to the current question only. When you repeat a claim from an earlier message and no current passage supports it, copy that message's "⟦source, locator⟧" citation exactly instead of giving it a number. Do not use "[1]", "(1)", "**1**", or ordinary parentheses as citations; passages may contain such markers as their own footnotes. The delimiters are machine-readable; do not explain them.
 <valid_example>चाणक्य के अनुसार, गुप्तचर राजा को प्रजा की स्थिति बताते थे ⟦2⟧ ⟦5⟧.</valid_example>
 <invalid_example>⟦2, 5⟧</invalid_example>
@@ -58,7 +59,7 @@ RULES:
 
 WEB_SEARCH_PROMPT = """Answer the user's question using Google Search grounding.
 
-Write in the language of the user's question unless the user requests another language.
+Follow the "ANSWER LANGUAGE" line at the end of these instructions.
 Make factual claims only when supported by the web results. Do not invent citations or URLs.
 The application adds citation markers from Gemini's grounding annotations, so do not add a
 manual sources section or fabricate citation numbers."""
@@ -68,7 +69,13 @@ _ANSWER_SCHEMA = {
     "properties": {
         "answer": {
             "type": "string",
-            "description": "The answer shown to the user.",
+            # Naming the citations here matters: with only "The answer shown to the
+            # user", 7 of 20 repeated answers had none (FINDINGS §91).
+            "description": (
+                "The answer shown to the user, with the supporting passage number, "
+                "such as ⟦1⟧, written after every claim taken from a passage. Never "
+                "empty: when information is missing, one sentence saying what is missing."
+            ),
         },
         "insufficient_information": {
             "type": "boolean",
@@ -167,7 +174,9 @@ def _build_user_message(chunks: list[dict], question: str) -> str:
 
 User's question: {question}
 
-Try your best to answer the user'question while considering the above context."""
+Try your best to answer the user's question while considering the above context.
+
+{answer_language_instruction(question)}"""
 
 
 def _answer_text(response) -> str:
@@ -186,12 +195,18 @@ def _answer_text(response) -> str:
     return text
 
 
-def _document_answer(response) -> tuple[str, bool]:
-    """Read the structured document answer and sufficiency decision."""
+def _document_answer(response, question: str) -> tuple[str, bool]:
+    """Read the structured document answer and sufficiency decision.
+
+    Gemini sometimes decides correctly that information is missing but leaves the
+    answer blank (FINDINGS §91). That decision is usable, so say it for the model.
+    """
     try:
         result = json.loads(_answer_text(response))
         answer = result["answer"]
         insufficient = result["insufficient_information"]
+        if insufficient is True and isinstance(answer, str) and not answer.strip():
+            return missing_information_message(question), True
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError("answer must be a non-empty string")
         if not isinstance(insufficient, bool):
@@ -370,7 +385,7 @@ def ask(question: str, chat_history: list = None, show_sources: bool = True) -> 
     except APIError as e:
         _quota_guard(e)                  # 429/5xx → RuntimeError; else re-raised
 
-    answer, _ = _document_answer(response)
+    answer, _ = _document_answer(response, question)
     answer, _ = resolve_numbered_citations(answer, chunks)
     return answer
 
@@ -477,7 +492,7 @@ def ask_with_sources(
     except APIError as e:
         _quota_guard(e)                  # 429/5xx → RuntimeError; else re-raised
 
-    answer, insufficient = _document_answer(response)
+    answer, insufficient = _document_answer(response, question)
     finished = time.perf_counter()
 
     sources = [
@@ -589,7 +604,9 @@ def search_web(
             model=LLM_MODEL,
             contents=[*history, types.Content(role="user", parts=user_parts)],
             config=types.GenerateContentConfig(
-                system_instruction=WEB_SEARCH_PROMPT,
+                system_instruction=(
+                    f"{WEB_SEARCH_PROMPT}\n\n{answer_language_instruction(question)}"
+                ),
                 tools=[types.Tool(google_search=types.GoogleSearch())],
             ),
         )

@@ -2615,3 +2615,50 @@ another book, so the expected-source list is too narrow there.
    say the information is missing, then add related facts and leave the flag false. The fourth is §87's vaccine question.
 3. **Empty answer:** Gemini once returned an empty `answer` (`unans-20-en`), which the app shows as an error. It
    worked on retry; the app does not retry this.
+
+## 91. Answer language is now chosen in code, and the prompt change had two side effects to fix (2026-12-22)
+
+🟢 **Change:** `question_language.py` counts small grammar words ("what/is", "kya/hai", "क्या/है"), with no model call,
+and the prompt ends with one `ANSWER LANGUAGE:` line: English, Hindi or Hinglish. Rule 3 now only points to it.
+Hinglish questions get Hinglish answers; the old rule 3 asked for Hindi.
+
+🟢 **Result, same 109 questions, direct top 5, `gemini-3.5-flash-lite`, one run each:**
+
+| | old (§90) | new |
+|---|---|---|
+| answered in the question's language | 104 | **109** |
+| answered, but with no citation | 0 | 1 |
+| citations matching a passage | 337 / 337 | 265 / 265 |
+| easy / hard cite an expected place | 21/22, 59/64 | 20/22, 57/64 |
+| unanswerable flagged | 19 / 23 | 20 / 23 |
+| sentences without a citation (84 answered both times) | 18 / 242 | 11 / 201 |
+
+Also 10 / 10 new Hinglish questions, tried on the first version. The dataset itself has no Hinglish.
+
+🟢 **Side effect 1, lost citations.** Four answers in the first full run had none, with the same facts and passages. 20 repeats per
+version, on those four questions (picked because they failed, so this overstates the everyday rate):
+
+| old prompt | new | new + reminder line in the prompt | new + citations named in the answer field |
+|---|---|---|---|
+| 20 | 13 | 13 | 19, then 17 with the final wording |
+
+The guess that a reminder near the end would help was **wrong**. Changing the schema's description of `answer` did help.
+
+🟢 **Side effect 2, blank refusals.** `{"answer": "", "insufficient_information": true}`: the right decision with no sentence,
+which the app showed as an error. On four unanswerable questions: old prompt 3 / 12, new 8 / 12, final wording 0 / 12. The code now also
+writes a short message itself in that case. The old prompt had this fault too (§90, `unans-20-en`).
+
+🟢 **"Answer in Hindi" was ignored 4 times in 4** when the prompt only allowed it as an exception to the language line. Code now
+recognises such requests; 5 / 5 live after that.
+
+🟢 **Detector traps:** "is", "do", "the", "par" are spelled the same in both languages (इस, दो, थे, पर) and do not count as
+evidence against Hinglish; "karna" is करना and also Karna of the Mahabharata.
+
+🟢 **A 15-question trial showed neither side effect.** Faults that come and go need repeats, or a full run.
+
+🔴 **Open:**
+- Answers are about 14% shorter (84 answered both times). Not checked whether anything useful is lost.
+- `maha17-02-hi` and `cil-02-en` are now declined. Both were weak answers before.
+- Web search: only the automated test. The live call returned 429 while ordinary answers worked.
+- The new answers have not been through the faithfulness judge. §89-90 describe the old prompt.
+- `results_answers.json` still holds the old answers; the new ones are in `results_answers_language_v3.json`.

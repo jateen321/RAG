@@ -76,9 +76,17 @@ def current_settings(top_k: int, retrieval_mode: str) -> dict:
     """What an answer depends on. Answers from different settings must not mix."""
     import rag_engine
 
+    # The answer schema, message template and language instructions shape answers
+    # too, so the fingerprint covers all of them, with one sample question each.
+    prompt = "\n".join([
+        rag_engine.SYSTEM_PROMPT,
+        json.dumps(rag_engine._ANSWER_SCHEMA, sort_keys=True),
+        *(rag_engine._build_user_message([], sample)
+          for sample in ("What is karma?", "कर्म क्या है?", "Karma kya hai?", "Karma")),
+    ])
     return {
         "model": rag_engine.LLM_MODEL,
-        "prompt": hashlib.sha256(rag_engine.SYSTEM_PROMPT.encode()).hexdigest()[:12],
+        "prompt": hashlib.sha256(prompt.encode()).hexdigest()[:12],
         "top_k": top_k,
         "retrieval_mode": retrieval_mode,
     }

@@ -1,3 +1,4 @@
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -193,18 +194,52 @@ class CitationIdentityTests(unittest.TestCase):
 
 
 class PromptLanguageContractTests(unittest.TestCase):
-    def test_english_grammar_is_not_overridden_by_a_transliterated_term(self):
-        prompt = rag_engine.SYSTEM_PROMPT
+    CHUNKS = [{"source": "book.pdf", "page": 1, "text": "भाग्य का अर्थ"}]
 
-        self.assertIn("question alone", prompt)
-        self.assertIn('"Hi, what is Bhagya?" must receive an English answer', prompt)
-        self.assertIn("Do not let the language of the passages", prompt)
+    def test_the_language_line_comes_after_the_passages_and_question(self):
+        for question, expected in (
+            ("Hi, what is Bhagya?", "ANSWER LANGUAGE: English."),
+            ("भाग्य क्या है?", "ANSWER LANGUAGE: Hindi, in Devanagari"),
+            ("Bhagya kya hai?", "ANSWER LANGUAGE: Hinglish"),
+        ):
+            with self.subTest(question=question):
+                message = rag_engine._build_user_message(self.CHUNKS, question)
+                self.assertGreater(message.index(expected), message.index(question))
+                self.assertGreater(message.index(expected), message.index("भाग्य का अर्थ"))
 
-    def test_romanized_hindi_and_explicit_overrides_are_covered(self):
-        prompt = rag_engine.SYSTEM_PROMPT
+    def test_the_answer_field_asks_for_citations(self):
+        # Without this, 7 of 20 repeated answers had no citation (FINDINGS §91).
+        answer = rag_engine._ANSWER_SCHEMA["properties"]["answer"]
+        self.assertIn("⟦1⟧", answer["description"])
 
-        self.assertIn('"Bhagya kya hai?" must receive a Hindi answer', prompt)
-        self.assertIn("explicitly requests a response language", prompt)
+    def test_rule_3_defers_to_the_language_line(self):
+        self.assertIn('Follow the "ANSWER LANGUAGE" line', rag_engine.SYSTEM_PROMPT)
+        self.assertIn('Follow the "ANSWER LANGUAGE" line', rag_engine.WEB_SEARCH_PROMPT)
+
+
+class BlankAnswerTests(unittest.TestCase):
+    @staticmethod
+    def response(answer, insufficient):
+        return SimpleNamespace(text=json.dumps(
+            {"answer": answer, "insufficient_information": insufficient},
+        ))
+
+    def test_a_blank_refusal_is_said_in_the_answer_language(self):
+        for question, expected in (
+            ("What is insulin?", "do not contain enough"), ("इंसुलिन क्या है?", "पर्याप्त जानकारी नहीं"),
+            ("Insulin kya hai?", "kaafi jankari nahi"), ("What is insulin? Answer in Hindi.", "पर्याप्त"),
+            ("Insulin", "do not contain enough"),
+        ):
+            with self.subTest(question=question):
+                answer, insufficient = rag_engine._document_answer(
+                    self.response(" ", True), question,
+                )
+                self.assertIn(expected, answer)
+                self.assertTrue(insufficient)
+
+    def test_a_blank_answer_that_claims_to_be_sufficient_is_still_an_error(self):
+        with self.assertRaises(RuntimeError):
+            rag_engine._document_answer(self.response("", False), "What is insulin?")
 
 
 class PromptCitationContractTests(unittest.TestCase):
