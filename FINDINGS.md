@@ -2708,7 +2708,11 @@ each sha256 with the published one: Compose v5.8.1 and Buildx v0.39.1, in `/usr/
 
 The frontend waited about 6 seconds for "healthy", not just "started". Test containers, images and folders were removed.
 
-⚪ Not tested: the app's own images on this server, a reboot, or whether the old Buildx would have been enough.
+🟢 The app's own images build on this server: backend 91 s (871 MB), frontend 124 s (247 MB, placeholder settings), built side by
+side without running out of memory. The backend image loaded the copied index (23,524 chunks, 69 sources) and opened a document
+from S3 through the server's role.
+
+⚪ Not tested: the whole app running together, or whether the old Buildx would have been enough.
 
 🔴 `deploy/README.md` still describes Ubuntu, the `ubuntu` user and a `.pem` key. None of these apply here.
 
