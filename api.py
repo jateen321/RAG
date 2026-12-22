@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import re
+import tempfile
 import threading
 import time
 from functools import wraps
@@ -18,7 +19,7 @@ from fastapi import (
 )
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from chromadb.errors import InternalError as ChromaInternalError
 from config import (
     CONVERSATION_DB_PATH,
@@ -60,6 +61,12 @@ from document_ingester import (
     extract_text_document as _extract_text_document,
     index_folder,
     resolve_allowed_folder,
+)
+from document_storage import (
+    DocumentExistsError,
+    DocumentStorageError,
+    document_key,
+    get_document_store,
 )
 from rate_limit import (
     RateLimitExceeded,
@@ -350,10 +357,19 @@ def health(
 
 def _resolve_readable_document(
     source_path: str, user: AuthenticatedUser | None
-) -> Path:
-    """Find a source in the caller's own corpus first, then the shared one."""
+) -> Path | str:
+    """Find a source in the caller's own corpus first, then the shared one.
+
+    Returns a temporary S3 link, or a local path. Local files stay readable with
+    S3 on, because /index and /index/folder read documents from this disk.
+    """
+    store = get_document_store()
     for owner_id in reversed(owner_ids(_readable_owner_ids(user))):
         try:
+            if store is not None:
+                key = document_key(source_path, owner_id)
+                if store.exists(key):
+                    return store.temporary_url(key)
             return _resolve_data_document(source_path, owner_id)
         except ValueError:
             continue
@@ -364,12 +380,18 @@ def _resolve_readable_document(
 def open_document(
     source_path: str,
     user: AuthenticatedUser | None = Depends(get_optional_user),
-) -> FileResponse:
+) -> Response:
     """Open a shared source, or one of the signed-in user's own sources."""
     try:
         document_path = _resolve_readable_document(source_path, user)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Document not found.") from exc
+    except DocumentStorageError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    if isinstance(document_path, str):
+        # The link expires, so a browser must ask again instead of reusing it.
+        return RedirectResponse(document_path, headers={"Cache-Control": "no-store"})
 
     media_types = {
         ".pdf": "application/pdf",
@@ -380,6 +402,40 @@ def open_document(
 
 
 def _remove_private_upload(source_name: str, owner_id: str) -> bool:
+    """Delete a private upload from S3 and from local disk, wherever it is."""
+    removed_from_store = _remove_stored_upload(source_name, owner_id)
+    return _remove_local_upload(source_name, owner_id) or removed_from_store
+
+
+def _stored_document_in_use(key: str, owner_id: str) -> bool:
+    """Whether any document indexed in this corpus still points at this key."""
+    from indexer import get_stats
+
+    for document in get_stats(owner_id=owner_id).get("documents", []):
+        try:
+            if document_key(document["source"], owner_id) == key:
+                return True
+        except ValueError:
+            continue  # not a file-backed source (e.g. YouTube)
+    return False
+
+
+def _remove_stored_upload(source_name: str, owner_id: str) -> bool:
+    """Delete an upload from S3 once no indexed document still uses it."""
+    store = get_document_store()
+    if store is None:
+        return False
+    try:
+        key = document_key(source_name, owner_id)
+    except ValueError:
+        return False
+    if _stored_document_in_use(key, owner_id) or not store.exists(key):
+        return False
+    store.delete(key)
+    return True
+
+
+def _remove_local_upload(source_name: str, owner_id: str) -> bool:
     """Delete a private upload's file once no indexed document still uses it.
 
     Several indexed names can resolve to one file (``X`` and ``data/X`` both
@@ -419,7 +475,7 @@ async def delete_document(
     Runs inside the API process on purpose: a second process deleting from the
     same Chroma store would leave this process serving a stale vector index.
 
-    Shared-library files on disk are never deleted, because one file can back
+    Shared-library files are never deleted, because one file can back
     two indexed names; a private upload's file is removed once unused.
     """
     from indexer import remove_document
@@ -428,10 +484,18 @@ async def delete_document(
     removed = await run_in_threadpool(remove_document, source_name, owner_id)
     if not removed:
         raise HTTPException(status_code=404, detail="Document not found.")
-    file_removed = (
-        owner_id != SHARED_CORPUS_OWNER_ID
-        and await run_in_threadpool(_remove_private_upload, source_name, owner_id)
-    )
+    try:
+        file_removed = (
+            owner_id != SHARED_CORPUS_OWNER_ID
+            and await run_in_threadpool(_remove_private_upload, source_name, owner_id)
+        )
+    except DocumentStorageError as exc:
+        # Say so: the user must not believe a private file is gone when it is not.
+        logger.error("Left in storage after removal from the index: %r", source_name)
+        raise HTTPException(
+            status_code=503,
+            detail="Removed from the library, but the stored file could not be deleted.",
+        ) from exc
     return {"source": source_name, "chunks_removed": removed, "file_removed": file_removed}
 
 
@@ -1021,7 +1085,11 @@ async def upload_document(
     job_id: str | None = Form(default=None),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict:
-    """Save and index a shared or private document, reusing local copies.
+    """Save and index a shared or private document, reusing stored copies.
+
+    With S3 on, the file is read from a temporary folder (OCR needs a real file)
+    and saved to S3 just before indexing. A crash in between then leaves an
+    unused file, not a searchable document whose link is broken.
 
     With ``job_id``, live progress is readable at /upload/progress/{job_id}.
     """
@@ -1043,9 +1111,6 @@ async def upload_document(
         )
 
     corpus_owner_id = _corpus_owner_id(user)
-    data_root = _tenant_data_root(corpus_owner_id)
-    data_root.mkdir(parents=True, exist_ok=True)
-
     path_parts = [original_name]
     if relative_path:
         if "\\" in relative_path:
@@ -1058,9 +1123,22 @@ async def upload_document(
             raise HTTPException(status_code=400, detail="Invalid document path.")
 
     source_name = "/".join(path_parts)
-    destination = data_root.joinpath(*path_parts).resolve()
-    if destination.parent != data_root and data_root not in destination.parents:
-        raise HTTPException(status_code=400, detail="Invalid document filename.")
+    store = get_document_store()
+    workspace = None
+    if store is None:
+        data_root = _tenant_data_root(corpus_owner_id)
+        data_root.mkdir(parents=True, exist_ok=True)
+        destination = data_root.joinpath(*path_parts).resolve()
+        if destination.parent != data_root and data_root not in destination.parents:
+            raise HTTPException(status_code=400, detail="Invalid document filename.")
+    else:
+        try:
+            storage_key = document_key(source_name, corpus_owner_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        workspace = tempfile.TemporaryDirectory(prefix="upload-")
+        # Keep the real filename: the OCR cache is looked up by it.
+        destination = Path(workspace.name).resolve() / original_name
 
     from indexer import index_document, is_document_indexed
 
@@ -1072,9 +1150,25 @@ async def upload_document(
 
     total = 0
     created_by_request = False
-    used_existing_file = destination.exists()
+    saved_to_store = False
+    used_existing_file = store is None and destination.exists()
+
+    async def discard_upload() -> None:
+        """Undo only what THIS request stored, never another upload's file."""
+        if created_by_request:
+            destination.unlink(missing_ok=True)
+        if saved_to_store:
+            try:
+                await run_in_threadpool(store.delete, storage_key)
+            except DocumentStorageError:
+                # Keep the original error; an unused file is harmless.
+                logger.error("Unused file left in storage: %r", source_name)
+
     report_progress("saving", 0, 0)
     try:
+        if store is not None and await run_in_threadpool(store.exists, storage_key):
+            await run_in_threadpool(store.download, storage_key, destination)
+            used_existing_file = True
         if not used_existing_file:
             destination.parent.mkdir(parents=True, exist_ok=True)
             with destination.open("xb") as output:
@@ -1108,6 +1202,9 @@ async def upload_document(
                 status_code=422,
                 detail="No readable text could be extracted from this document.",
             )
+        if store is not None and not used_existing_file:
+            await run_in_threadpool(store.save, destination, storage_key)
+            saved_to_store = True
         report_progress("embedding", 0, 0)
         chunks = await run_in_threadpool(
             index_document, pages, source_name, SOURCE_TYPES[extension],
@@ -1115,24 +1212,29 @@ async def upload_document(
             owner_id=corpus_owner_id,
             on_progress=report_progress,
         )
+        if saved_to_store and chunks == 0 and not await run_in_threadpool(
+            _stored_document_in_use, storage_key, corpus_owner_id
+        ):
+            # Same text already indexed under another name: nothing links here.
+            await discard_upload()
     except ValueError as exc:
-        if created_by_request:
-            destination.unlink(missing_ok=True)
+        await discard_upload()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except HTTPException:
-        if created_by_request:
-            destination.unlink(missing_ok=True)
-        raise
+    except DocumentExistsError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Another upload has just stored '{source_name}'. Please try again.",
+        ) from exc
     except RuntimeError as exc:
-        if created_by_request:
-            destination.unlink(missing_ok=True)
+        await discard_upload()
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception:
-        if created_by_request:
-            destination.unlink(missing_ok=True)
+        await discard_upload()
         raise
     finally:
         await file.close()
+        if workspace is not None:
+            workspace.cleanup()
         if progress_key is not None:
             with _upload_progress_lock:
                 _upload_progress.pop(progress_key, None)

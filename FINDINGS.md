@@ -2714,3 +2714,18 @@ The frontend waited about 6 seconds for "healthy", not just "started". Test cont
 
 🔴 Two of my connections hung after their commands. The test's own timestamps show it took seconds, but the connection stayed open
 for minutes. Cause unknown. A fresh connection worked (3 s), so check the server from a new one before running anything again.
+
+## 94. Documents can live in a private S3 bucket (2026-12-22)
+
+🟢 With `DOCUMENTS_BUCKET` set, upload, open and delete use S3. Checked with the real API and bucket, and stand-ins for sign-in,
+embeddings and the index: another user and a guest got 404 for a private file, and a failed upload left nothing in S3.
+
+🟢 **A citation's `#page=4` survives the redirect to S3.** Checked in the built-in (Chromium) browser with a Hindi-named PDF.
+
+🟢 S3 needs `s3:ListBucket` to answer 404 for a missing file; without it the answer is 403, per AWS's documentation. The helper
+treats only 404 as missing, so a wrong permission shows up as an error, not as "document not found".
+
+🔴 Uploading a changed file under a name that is already stored reuses the **stored** file, not the new one. Local disk has
+always worked this way; S3 keeps the behaviour.
+
+⚪ Not tested: the server's own IAM role, a very large PDF, or a link expiring while a book is open.

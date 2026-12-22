@@ -6,7 +6,10 @@ read a document: callers must check that before asking for a link.
 """
 
 import hashlib
+import logging
+import shutil
 import unicodedata
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
@@ -16,6 +19,8 @@ from config import (
     DOCUMENTS_BUCKET,
     SHARED_CORPUS_OWNER_ID,
 )
+
+logger = logging.getLogger(__name__)
 
 CONTENT_TYPES = {
     ".pdf": "application/pdf",
@@ -27,6 +32,24 @@ _MAX_KEY_BYTES = 1024  # S3's own limit; a Devanagari letter takes 3 bytes
 
 class DocumentExistsError(Exception):
     """A different upload already holds this name; it is never overwritten."""
+
+
+class DocumentStorageError(RuntimeError):
+    """S3 could not be used. The message is safe to show; the cause is logged."""
+
+
+@contextmanager
+def _s3_errors(action: str):
+    """Turn AWS errors, which can name the bucket and role, into a plain one."""
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    try:
+        yield
+    except (BotoCoreError, ClientError) as exc:
+        logger.exception("S3 %s failed", action)
+        raise DocumentStorageError(
+            "Document storage is unavailable. Please try again."
+        ) from exc
 
 
 def document_key(source_name: str, owner_id: str) -> str:
@@ -73,7 +96,7 @@ class S3DocumentStore:
         """Upload a local file, refusing to replace one already stored."""
         from botocore.exceptions import ClientError
 
-        with Path(path).open("rb") as body:
+        with Path(path).open("rb") as body, _s3_errors("save"):
             try:
                 self._client.put_object(
                     Bucket=self.bucket,
@@ -93,28 +116,37 @@ class S3DocumentStore:
         """Signing a link never contacts S3, so check before handing one out."""
         from botocore.exceptions import ClientError
 
-        try:
-            self._client.head_object(Bucket=self.bucket, Key=key)
-        except ClientError as exc:
-            # Only 404 means missing. A 403 is a permission mistake and must
-            # not look like "document not found".
-            if _status(exc) == 404:
-                return False
-            raise
+        with _s3_errors("lookup"):
+            try:
+                self._client.head_object(Bucket=self.bucket, Key=key)
+            except ClientError as exc:
+                # Only 404 means missing. A 403 is a permission mistake and must
+                # not look like "document not found".
+                if _status(exc) == 404:
+                    return False
+                raise
         return True
+
+    def download(self, key: str, path: Path) -> None:
+        """Copy a stored document to a new local file."""
+        with _s3_errors("download"), Path(path).open("xb") as output:
+            response = self._client.get_object(Bucket=self.bucket, Key=key)
+            shutil.copyfileobj(response["Body"], output, 1024 * 1024)
 
     def temporary_url(self, key: str) -> str:
         """Return a link to this one file. Anyone holding it can read the file
         until it expires, so the caller must have checked access first."""
-        return self._client.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": self.bucket, "Key": key},
-            ExpiresIn=DOCUMENT_URL_TTL_S,
-        )
+        with _s3_errors("link"):
+            return self._client.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": self.bucket, "Key": key},
+                ExpiresIn=DOCUMENT_URL_TTL_S,
+            )
 
     def delete(self, key: str) -> None:
         """Delete a document; one that is already gone is not an error."""
-        self._client.delete_object(Bucket=self.bucket, Key=key)
+        with _s3_errors("delete"):
+            self._client.delete_object(Bucket=self.bucket, Key=key)
 
 
 def _status(exc) -> int | None:

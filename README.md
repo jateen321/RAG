@@ -467,6 +467,10 @@ overwritten. Set
 `RAG_ALLOWED_ORIGINS` in `.env` if
 the frontend runs on a different origin.
 
+With `DOCUMENTS_BUCKET` set, uploads are kept in a private S3 bucket instead, under
+`users/<hash of UID>/` or `shared/`. The API checks access, then redirects to a link that
+expires (`DOCUMENT_URL_TTL_S`, 15 minutes by default).
+
 **Status codes:** `400` for a bad request, `503` when nothing is indexed yet or the Gemini
 quota is exhausted — a rate limit upstream becomes a "try again later" downstream, never a 500.
 

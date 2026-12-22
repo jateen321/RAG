@@ -1,6 +1,7 @@
 """S3 document storage: keys, links and error handling. No network or AWS login."""
 
 import hashlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +10,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.response import StreamingBody
 from botocore.stub import ANY, Stubber
 
 import document_storage as storage
@@ -98,7 +99,8 @@ class S3DocumentStoreTests(unittest.TestCase):
 
     def test_save_does_not_hide_other_errors(self):
         self.stub.add_client_error("put_object", "AccessDenied", http_status_code=403)
-        with self.assertRaises(ClientError):
+        with self.assertLogs("document_storage", "ERROR"), \
+                self.assertRaisesRegex(storage.DocumentStorageError, "^Document storage is unavailable"):
             self._save()
 
     def test_exists(self):
@@ -109,8 +111,17 @@ class S3DocumentStoreTests(unittest.TestCase):
 
     def test_a_permission_error_is_not_reported_as_missing(self):
         self.stub.add_client_error("head_object", "403", http_status_code=403)
-        with self.assertRaises(ClientError):
+        with self.assertLogs("document_storage", "ERROR"), \
+                self.assertRaises(storage.DocumentStorageError):
             self.store.exists("shared/b.pdf")
+
+    def test_download_copies_the_file(self):
+        body = StreamingBody(io.BytesIO(b"stored"), 6)
+        self.stub.add_response("get_object", {"Body": body}, {"Bucket": "test-bucket", "Key": "shared/b.pdf"})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "b.pdf"
+            self.store.download("shared/b.pdf", path)
+            self.assertEqual(path.read_bytes(), b"stored")
 
     def test_delete(self):
         self.stub.add_response("delete_object", {}, {"Bucket": "test-bucket", "Key": "shared/b.pdf"})
