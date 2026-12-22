@@ -2728,4 +2728,11 @@ treats only 404 as missing, so a wrong permission shows up as an error, not as "
 🔴 Uploading a changed file under a name that is already stored reuses the **stored** file, not the new one. Local disk has
 always worked this way; S3 keeps the behaviour.
 
-⚪ Not tested: the server's own IAM role, a very large PDF, or a link expiring while a book is open.
+🟢 Copied the 19 indexed files (618 MB); every MD5 matches the Mac copy. All 20 indexed names that have a file open from S3 as a
+guest, through 15-minute links. Three indexed names have no file anywhere, so their links give 404: `CIL.pdf`,
+`Jateen_Resume.pdf` and `the_difficulty_of_being_good_gurucharan.pdf`.
+
+🟢 Expiry applies to every request, not just the first: a later part of the 359 MB book was refused (403) once its link expired.
+⚪ So a book left open past 15 minutes may stop loading new pages in the browser. Not seen yet; reopening gives a new link.
+
+⚪ Not tested: the server's own IAM role.
