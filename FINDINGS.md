@@ -2735,7 +2735,12 @@ guest, through 15-minute links. Three indexed names have no file anywhere, so th
 🟢 Expiry applies to every request, not just the first: a later part of the 359 MB book was refused (403) once its link expired.
 ⚪ So a book left open past 15 minutes may stop loading new pages in the browser. Not seen yet; reopening gives a new link.
 
-⚪ Not tested: the server's own IAM role.
+🟢 From the server, with no AWS keys saved on it, the role could save, read and delete under `shared/`, got 404 for a missing file,
+and was refused five other things (another folder in the bucket, listing buckets, the bucket policy, EC2, IAM). A container on
+the server can use the role too.
+
+🟢 Docker started by itself after a stop and start. The public IP changed, so anything pointing at the old one breaks. SSH then
+refused to connect until I confirmed the new address offered the same host keys as the old one.
 
 ## 95. Deleting a document left its text inside the database file (2026-12-22)
 
