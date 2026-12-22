@@ -45,8 +45,9 @@ from faithfulness import (
 
 DEFAULT_ANSWERS = Path(__file__).parent / "evaluation" / "results_answers.json"
 CONTROLS = DEFAULT_ANSWERS.with_name("judge_controls.json")
-# One start every 4.6 s stayed under the key's per-minute limit (FINDINGS §87).
-DEFAULT_PACE_S = 4.6
+# The free limit is 15 requests a minute. 4.6 s (13 a minute) still hit it now and
+# then, because retries count too (FINDINGS §90).
+DEFAULT_PACE_S = 5.0
 # Replies can take far longer than the pace; waiting for several keeps up with it.
 _WORKERS = 4
 # One failure can be a malformed reply; two in a row is almost always the quota.

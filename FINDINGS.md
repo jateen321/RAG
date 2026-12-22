@@ -2582,4 +2582,36 @@ fact or outside knowledge; both were small distortions of a passage that is corr
 
 ⚪ **Limits:** same model family writes and judges; 26 answers read by one reader (Claude), not by a Hindi expert;
 mostly passage-first questions with the evidence retrieved, so this says little about failed retrieval, where
-answering from memory is likelier. Next useful run: the 55 question-first questions not yet generated.
+answering from memory is likelier. Next useful run: the 55 mostly question-first questions not yet generated.
+
+## 90. All 109 questions answered and judged: faithfulness holds at 98%, the weak spots are elsewhere (2026-12-22)
+
+🟢 **Run:** the remaining 55 questions, same settings as §87-89 (direct top 5, `gemini-3.5-flash-lite`).
+Prediction written first: scores would fall, since retrieval is weaker on question-first questions (§76).
+**Wrong for faithfulness:** 342 / 348 claims supported (**0.983**), against 0.974 on the first 41 answers.
+Citations 100% valid. Current totals: `python evaluate_answers.py score`.
+
+🟢 **Read by hand: 18 of the 46 new answers, 97 claims** (every unsupported flag, the three answers citing
+unexpected places, two flagged unanswerables, 10 random):
+- `yt-07-en` (caught): "cut long hair to reduce strain on the hair shafts". The chunk **ends mid-sentence** just as
+  the speaker starts the reason, and the model completed it. A chunk boundary turned into an invented reason.
+- `mia-01-en` (**missed**): "paying *fines* to avoid penalties"; the passage says paying *money to avoid a fine*, a bribe.
+- `maha17-01-en` (caught, borderline): "Draupadi was the first to fall". The passages show her falling before
+  Sahadeva but never say "first". Inference, not clearly memory.
+- `yt-13-en` (false alarm): "passed through the tunnel" against "heading to it, and after crossing it...".
+
+🟢 **Judge over both readings (44 answers, 171 claims): caught 3 of 5 real problems, 3 false alarms.** The reading
+was weighted towards flagged answers, so this is not an unbiased error rate. No clearly invented outside fact
+was found.
+
+🟢 **Faithful is not the same as correct:** `upan-03-hi` (how to enjoy worldly things) repeats a passage on keeping
+a middle distance from dangerous things. Every claim passes, but it answers a different question: retrieval
+missed the Isha verse. Of the other two "unexpected places", `manu-01-hi` and `upan-02-en` are good answers from
+another book, so the expected-source list is too narrow there.
+
+🔴 **Weak spots worth fixing, by evidence:**
+1. **Language:** 5 of 51 English questions answered in Hindi; 0 of 58 the other way.
+2. **`insufficient_information` flag:** 3 of the 4 "answered" unanswerables (`unans-14-en`, `unans-21-hi`, `unans-22-hi`) do
+   say the information is missing, then add related facts and leave the flag false. The fourth is §87's vaccine question.
+3. **Empty answer:** Gemini once returned an empty `answer` (`unans-20-en`), which the app shows as an error. It
+   worked on retry; the app does not retry this.
