@@ -203,6 +203,14 @@ LAYER_CHECK_MIN_SIMILARITY = 0.4   # median OCR-vs-layer similarity below this �
 # ── Paths ─────────────────────────────────────────────────────────────
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 
+# Original documents go to this private S3 bucket. Empty keeps them in DATA_DIR.
+# There are no AWS keys here: the server uses its IAM role.
+DOCUMENTS_BUCKET = os.getenv("DOCUMENTS_BUCKET", "").strip()
+AWS_REGION = os.getenv("AWS_REGION", "ap-south-1").strip()
+# How long a link to one document works. Large PDFs load in pieces as the reader
+# scrolls, so a very short time would break a book that is still open.
+DOCUMENT_URL_TTL_S = min(3600, max(60, int(os.getenv("DOCUMENT_URL_TTL_S", "900"))))
+
 # ── OCR result cache ──────────────────────────────────────────────────
 # OCR is the expensive, slow, BILLED half of ingestion; embedding is the half
 # that fails on quota. Without a cache between them, one 429 at embed time

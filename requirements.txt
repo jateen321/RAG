@@ -21,6 +21,9 @@ redis>=5.2              # shared rate limits and concurrency across API replicas
 uvicorn>=0.30           # ASGI server used to run the FastAPI app
 python-multipart>=0.0.20 # multipart parser for browser PDF uploads
 
+# ── AWS ──────────────────────────────────────────────────────────────
+boto3>=1.36             # private S3 bucket for original documents
+
 # ── Utilities ────────────────────────────────────────────────────────
 python-dotenv>=1.0      # load .env (import: dotenv)
 rich>=13.0              # pretty console output
