@@ -2657,8 +2657,35 @@ evidence against Hinglish; "karna" is करना and also Karna of the Mahabha
 🟢 **A 15-question trial showed neither side effect.** Faults that come and go need repeats, or a full run.
 
 🔴 **Open:**
-- Answers are about 14% shorter (84 answered both times). Not checked whether anything useful is lost.
+- Answers are about 14% shorter (84 answered both times). Followed up in §92.
 - `maha17-02-hi` and `cil-02-en` are now declined. Both were weak answers before.
 - Web search: only the automated test. The live call returned 429 while ordinary answers worked.
-- The new answers have not been through the faithfulness judge. §89-90 describe the old prompt.
 - `results_answers.json` still holds the old answers; the new ones are in `results_answers_language_v3.json`.
+
+## 92. The language change did not hurt faithfulness, but long lists lose items (2026-12-22)
+
+🟢 **Judge on the new answers** (same judge and settings as §90, 84 answers that make claims):
+
+| | old (§90) | new |
+|---|---|---|
+| claims supported | 342 / 348 (0.983) | 321 / 323 (0.994) |
+| cited claims supported by a cited passage | 340 / 346 | 319 / 322 |
+| answers with every claim supported | 81 / 87 | 82 / 84 |
+
+Read this as **"no worse"**, not "better": one run each, a handful of claims apart, and shorter answers make fewer claims.
+
+🟢 **Read by hand: 16 answers, 66 claims** (two of the three flagged answers, six more picked by hand, most with problems in
+earlier runs, and 8 random). No problem found that the judge had missed. Its three flags:
+- `maha17-01-en` (right): Nakula "superior in his **beauty**". The passage says only "in that respect"; the word it refers to is in
+  another chunk. A chunk boundary filled in by the model again, as with `yt-07-en` in §90.
+- `upay-01-hi` (right): a remedy from passage 1 cited as passage 2. True claim, wrong citation.
+- `yt-13-en` (false alarm): the tunnel again, as in §90.
+
+🟢 Errors read in §90 that are absent this time: the invented hair-shaft reason (`yt-07-en`) and "paying fines" (`mia-01-en`).
+One run, so they may come back.
+
+🟢 **What the shorter answers left out:** 8 answers account for 65% of the cut. Six read side by side: four say mostly the same in
+fewer words, two lose content. `upay-01-hi` gives 6 cough remedies instead of 10, and `yt-04-hi` drops the red and black cows.
+
+🔴 `maha17-01-en` now opens with "the passages do not specify who fell first", then lists the falls in order. More careful than
+the old answer, less useful. The missing sentence is a retrieval problem, not a prompt one.
