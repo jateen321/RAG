@@ -2553,3 +2553,33 @@ can never pass the 30 of 86 answerable questions without an expected page and ig
 live `--limit 54` skipped the 52 §87 answers and generated 2. Scores on the 52 match §87.
 ⚪ `score` reports **91** citations where §87 counted **108**: neighbouring numbers that become the same page
 label are now merged into one marker. Compare runs only when both used the same counter.
+
+## 89. First faithfulness check: about 97% of claims supported, but the judge is weaker than its score (2026-12-22)
+
+🟢 **Method:** `evaluate_answers.py judge` has a second call split each saved answer into claims and name the
+passages supporting each. Code then checks that a *cited* passage is among them and that the judge's quote
+is really in the passage. 13 declined answers have no claims and are skipped.
+
+🟢 **Result** (41 of 54 saved answers, direct top 5, judge `gemini-3.5-flash-lite` with high thinking):
+**111 / 114 claims supported (0.974)**, all 111 by a passage they cite; 38 / 41 answers fully supported;
+114 / 114 judge quotes found.
+
+🟢 **Judge tested on 18 claims with known verdicts** (`evaluation/judge_controls.json`): 10 clear, then 8 subtle.
+| judge | right | missed |
+|---|---|---|
+| flash-lite, default | 16 / 18 | wrong speaker; present practice vs ideal |
+| flash-lite, high thinking | **17 / 18** | present practice vs ideal |
+| `gemini-3.8-flash` | 4 / 4 | then 503s and its free limit of 20 requests a day |
+The default judge had scored 10 / 10 on the clear claims, which hid the weakness.
+
+🔴 **Checked by hand: 26 answers, 74 claims.** Two were really not fully supported, and the judge found one:
+- **Missed:** `panc-01-hi` says the friend who found the gold predicted gems; his *companion* did. The judge
+  caught this error as a control but accepted it inside the real two-claim answer.
+- **Caught:** `arth-01-hi-hard` adds "according to his need"; the passage says only "his strength".
+- **2 false alarms:** `unans-10-en` (शीतला and चेचक both mean smallpox) and `panc-01-hi`'s first claim.
+By hand 72 / 74 (0.973): the same figure as the judge's, but **not the same claims**. Neither error was an invented
+fact or outside knowledge; both were small distortions of a passage that is correctly cited.
+
+⚪ **Limits:** same model family writes and judges; 26 answers read by one reader (Claude), not by a Hindi expert;
+mostly passage-first questions with the evidence retrieved, so this says little about failed retrieval, where
+answering from memory is likelier. Next useful run: the 55 question-first questions not yet generated.

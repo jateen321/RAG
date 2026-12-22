@@ -537,6 +537,8 @@ Answers have their own command, split so that scoring never costs an API call:
 ```bash
 python evaluate_answers.py generate --limit 52   # call Gemini, saving after every answer
 python evaluate_answers.py score --limit 52      # score the saved file, no API calls
+python evaluate_answers.py judge --limit 52      # faithfulness: one judge call per answer, resumable
+python evaluate_answers.py judge --controls      # test the judge itself on known verdicts
 ```
 
 `generate` skips saved answers, so after a quota error run the same command again (wait a
@@ -614,10 +616,11 @@ questions, but it does not dominate the simpler baseline: overall rank quality i
 and retrieval is about 4.54× slower. Treat it as a precision/context tradeoff pending
 answer-quality evaluation, not as an unconditional robustness improvement.
 
-> ⚠️ **Faithfulness is unmeasured.** `evaluate_answers.py score` checks that citations point
-> to real, expected passages, and that unanswerable questions are declined. It does not check
-> that a passage supports the claim citing it. That matters here: this corpus is mostly famous
-> texts the model already knows, so it could answer from memory.
+> ⚠️ **Read the flagged claims, not just the faithfulness score.** `judge` asks a second model
+> whether the retrieved passages support each claim, and the code verifies the passage quote it
+> gives. The judge is the same small model that writes the answers (larger ones allow 20 free
+> requests a day). It gets 17 of 18 known verdicts right, but on real answers it missed the one
+> clear error found by hand and raised two false alarms (FINDINGS §89).
 
 Measured results, and which of them are reproducible from this repository versus
 carried over from a separate session, are tracked in **[FINDINGS.md](FINDINGS.md)**.
@@ -660,7 +663,8 @@ RAG/
 ├── rag_engine.py       # Grounded text, web, and image generation
 ├── conversation_store.py # Persistent conversation and generated-image metadata
 ├── evaluate.py         # Retrieval evaluation harness (hit rate, MRR, source precision)
-├── evaluate_answers.py # Resumable answer generation + offline citation/refusal scoring
+├── evaluate_answers.py # Resumable answer generation, offline scoring, faithfulness judging
+├── faithfulness.py     # Judge prompt and the checks applied to its verdicts
 ├── requirements.txt    # Python dependencies (direct only)
 ├── .env                # Your API key (private, not in git)
 ├── .env.example        # Template for .env

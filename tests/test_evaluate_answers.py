@@ -42,7 +42,9 @@ class GenerateTests(unittest.TestCase):
         self.questions = [question(n) for n in range(1, 6)]
 
     def run_generate(self, answer, settings=SETTINGS):
+        # One worker, so the order of calls and failures is predictable.
         with patch.object(EA, "answer_question", side_effect=answer) as mocked, \
+                patch.object(EA._run_resumable, "__defaults__", (1,)), \
                 contextlib.redirect_stdout(io.StringIO()):
             complete = EA.generate(self.questions, self.path, settings, pace_s=0)
         return complete, [call.args[0] for call in mocked.call_args_list]
@@ -83,6 +85,22 @@ class GenerateTests(unittest.TestCase):
         self.questions[0]["question"] = "Question 1, reworded?"
         _, asked = self.run_generate(lambda text, *_: row(text, "A ⟦1⟧."))
         self.assertEqual(asked, ["Question 1, reworded?"])
+
+
+class ParallelRunTests(unittest.TestCase):
+    def test_all_results_are_saved_with_several_workers(self):
+        items = [{"id": f"q{n}"} for n in range(20)]
+        with tempfile.TemporaryDirectory() as directory, \
+                contextlib.redirect_stdout(io.StringIO()):
+            path = Path(directory) / "rows.json"
+            complete = EA._run_resumable(
+                items, path, {}, lambda row, item: True,
+                lambda item: {"answer": item["id"]}, pace_s=0, workers=4,
+            )
+            rows = EA.load_answers(path)
+        self.assertTrue(complete)
+        self.assertEqual({key: row["answer"] for key, row in rows.items()},
+                         {item["id"]: item["id"] for item in items})
 
 
 class ScoreTests(unittest.TestCase):
