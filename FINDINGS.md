@@ -2736,3 +2736,14 @@ guest, through 15-minute links. Three indexed names have no file anywhere, so th
 ⚪ So a book left open past 15 minutes may stop loading new pages in the browser. Not seen yet; reopening gives a new link.
 
 ⚪ Not tested: the server's own IAM role.
+
+## 95. Deleting a document left its text inside the database file (2026-12-22)
+
+🟢 Removed `data/Jateen_Resume.pdf` (6 chunks) from the shared library. Chroma could no longer find it, but all 6 text passages I
+searched for were still readable in the raw `chroma.sqlite3` bytes. No live row held them: SQLite marks deleted space as free and
+does not erase it.
+
+🟢 `chroma vacuum --path ./chroma_db` removed them (the file shrank by 15.6 MiB). The other 23,524 chunks were identical before and
+after, and 11 of 11 sample vector searches gave the same top 5. Run it after removing private text and before copying the index.
+
+⚪ The app's own delete button has the same gap: a user's deleted text stays in the file until it is overwritten or vacuumed.
