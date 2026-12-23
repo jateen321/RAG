@@ -2756,3 +2756,13 @@ does not erase it.
 after, and 11 of 11 sample vector searches gave the same top 5. Run it after removing private text and before copying the index.
 
 ⚪ The app's own delete button has the same gap: a user's deleted text stays in the file until it is overwritten or vacuumed.
+
+## 96. The app runs on the AWS server, reachable only through a tunnel (2026-12-23)
+
+🟢 All four containers are healthy, and ports 80 and 443 are closed to the internet. As a guest through an SSH tunnel: the page and
+library load, English and Hindi questions get cited answers, and a cited PDF opens from S3. The backend used 1.4 GB of 3.8 GB.
+
+🟢 Four questions took 10 to 31 s. In the two with a breakdown, 14 to 18 s of the 16 to 20 s was Gemini (query planning, reranking,
+generation); searching the 23,524 chunks took 0.7 s including the query's embedding. A bigger server would not fix this.
+
+⚪ Not tested: sign-in, and private uploads on this server.
