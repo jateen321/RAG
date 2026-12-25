@@ -2765,4 +2765,9 @@ library load, English and Hindi questions get cited answers, and a cited PDF ope
 🟢 Four questions took 10 to 31 s. In the two with a breakdown, 14 to 18 s of the 16 to 20 s was Gemini (query planning, reranking,
 generation); searching the 23,524 chunks took 0.7 s including the query's embedding. A bigger server would not fix this.
 
-⚪ Not tested: sign-in, and private uploads on this server.
+🟢 **Google sign-in works on this server (2026-12-25),** through the tunnel at `https://localhost:8443`: Firebase recorded the
+sign-in at 10:16:12 UTC, `POST /auth/session` returned 200 at 10:16:14, then `GET /conversations` returned 200. The account has
+the `admin` claim. The browser warns about the certificate because Caddy issues its own for `localhost`.
+
+⚪ Not tested: private uploads on this server. That needs a second, non-admin account, because an admin's uploads go to the
+shared library. The server also has no saved chats yet; the older ones are only on the Mac.
