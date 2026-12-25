@@ -21,6 +21,12 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+      # The server image installs this list too. Without it, clean English PDF
+      # pages are taken for garbled text and sent to OCR (FINDINGS §97).
+      - name: Install the English word list
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends wamerican
       - name: Test backend
         run: |
           python -m pip install --upgrade pip
