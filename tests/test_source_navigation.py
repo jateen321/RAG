@@ -1,3 +1,4 @@
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -193,35 +194,96 @@ class CitationIdentityTests(unittest.TestCase):
 
 
 class PromptLanguageContractTests(unittest.TestCase):
-    def test_english_grammar_is_not_overridden_by_a_transliterated_term(self):
-        prompt = rag_engine.SYSTEM_PROMPT
+    CHUNKS = [{"source": "book.pdf", "page": 1, "text": "भाग्य का अर्थ"}]
 
-        self.assertIn("question alone", prompt)
-        self.assertIn('"Hi, what is Bhagya?" must receive an English answer', prompt)
-        self.assertIn("Do not let the language of the passages", prompt)
+    def test_the_language_line_comes_after_the_passages_and_question(self):
+        for question, expected in (
+            ("Hi, what is Bhagya?", "ANSWER LANGUAGE: English."),
+            ("भाग्य क्या है?", "ANSWER LANGUAGE: Hindi, in Devanagari"),
+            ("Bhagya kya hai?", "ANSWER LANGUAGE: Hinglish"),
+        ):
+            with self.subTest(question=question):
+                message = rag_engine._build_user_message(self.CHUNKS, question)
+                self.assertGreater(message.index(expected), message.index(question))
+                self.assertGreater(message.index(expected), message.index("भाग्य का अर्थ"))
 
-    def test_romanized_hindi_and_explicit_overrides_are_covered(self):
-        prompt = rag_engine.SYSTEM_PROMPT
+    def test_the_answer_field_asks_for_citations(self):
+        # Without this, 7 of 20 repeated answers had no citation (FINDINGS §91).
+        answer = rag_engine._ANSWER_SCHEMA["properties"]["answer"]
+        self.assertIn("⟦1⟧", answer["description"])
 
-        self.assertIn('"Bhagya kya hai?" must receive a Hindi answer', prompt)
-        self.assertIn("explicitly requests a response language", prompt)
+    def test_rule_3_defers_to_the_language_line(self):
+        self.assertIn('Follow the "ANSWER LANGUAGE" line', rag_engine.SYSTEM_PROMPT)
+        self.assertIn('Follow the "ANSWER LANGUAGE" line', rag_engine.WEB_SEARCH_PROMPT)
+
+
+class BlankAnswerTests(unittest.TestCase):
+    @staticmethod
+    def response(answer, insufficient):
+        return SimpleNamespace(text=json.dumps(
+            {"answer": answer, "insufficient_information": insufficient},
+        ))
+
+    def test_a_blank_refusal_is_said_in_the_answer_language(self):
+        for question, expected in (
+            ("What is insulin?", "do not contain enough"), ("इंसुलिन क्या है?", "पर्याप्त जानकारी नहीं"),
+            ("Insulin kya hai?", "kaafi jankari nahi"), ("What is insulin? Answer in Hindi.", "पर्याप्त"),
+            ("Insulin", "do not contain enough"),
+        ):
+            with self.subTest(question=question):
+                answer, insufficient = rag_engine._document_answer(
+                    self.response(" ", True), question,
+                )
+                self.assertIn(expected, answer)
+                self.assertTrue(insufficient)
+
+    def test_a_blank_answer_that_claims_to_be_sufficient_is_still_an_error(self):
+        with self.assertRaises(RuntimeError):
+            rag_engine._document_answer(self.response("", False), "What is insulin?")
 
 
 class PromptCitationContractTests(unittest.TestCase):
-    def test_citations_use_one_exact_retrieved_label_each(self):
+    def test_citations_use_one_passage_number_each(self):
         prompt = rag_engine.SYSTEM_PROMPT
 
-        self.assertIn("only an exact source and locator shown", prompt)
-        self.assertIn('opening symbol "⟦" and the closing symbol "⟧"', prompt)
-        self.assertIn('formatted exactly as "⟦source, locator⟧"', prompt)
-        self.assertIn("never use them for non-citation text", prompt)
-        self.assertIn("Do not use ordinary parentheses for citations", prompt)
-        self.assertIn("one source and one locator between each pair", prompt)
-        self.assertIn("a separately delimited citation for every locator", prompt)
-        self.assertIn("never combine sources or page lists with commas or semicolons", prompt)
-        self.assertIn("Never invent a source, page, section, or timestamp", prompt)
-        self.assertIn("⟦A_History_of_Ancient_and_Early_Medieval_India.pdf, Page 5⟧", prompt)
-        self.assertIn("⟦bhagya-bada-ya-karm.pdf, Page 3⟧\" instead", prompt)
+        self.assertIn("4. <citation_rules>", prompt)
+        self.assertIn('written exactly as "⟦3⟧"', prompt)
+        self.assertIn("exactly one number inside each", prompt)
+        self.assertIn("Never use a number that no supplied passage has", prompt)
+        self.assertIn("The numbers belong to the current question only", prompt)
+        self.assertIn('copy that message\'s "⟦source, locator⟧" citation exactly', prompt)
+        self.assertIn('Do not use "[1]"', prompt)
+
+    def test_passages_are_numbered_for_answers_but_not_for_images(self):
+        chunks = [
+            {"text": "First", "page": 1, "source": "a.pdf"},
+            {"text": "Second", "page": 2, "source": "b.pdf"},
+        ]
+
+        prompt = rag_engine._build_user_message(chunks, "Question?")
+        self.assertIn("⟦1⟧ [a.pdf · पृष्ठ 1 / Page 1]:\nFirst", prompt)
+        self.assertIn("⟦2⟧ [b.pdf · पृष्ठ 2 / Page 2]:\nSecond", prompt)
+        self.assertNotIn("⟦1⟧", rag_engine.image_prompt_for_context("Draw it", chunks))
+
+    def test_numbered_answer_is_returned_with_named_citations(self):
+        chunks = [
+            {"chunk_id": f"c{page}", "text": "Text", "page": page,
+             "source": "book.pdf", "distance": 0.1, "source_type": "pdf"}
+            for page in (5, 6, 7)
+        ]
+        retrieval = {
+            "chunks": chunks, "queries": ["q"], "raw_candidate_count": 3,
+            "unique_candidate_count": 3, "rerank_candidate_count": 0, "timings": {},
+        }
+        model = Mock()
+        model.models.generate_content.return_value = SimpleNamespace(
+            text='{"answer": "A ⟦3⟧. B ⟦1⟧.", "insufficient_information": false}'
+        )
+        with patch.object(rag_engine, "_client", model):
+            result = rag_engine.ask_with_sources("Question?", retrieval_result=retrieval)
+
+        self.assertEqual(result["answer"], "A ⟦book.pdf, Page 7⟧. B ⟦book.pdf, Page 5⟧.")
+        self.assertEqual([s["chunk_id"] for s in result["sources"]], ["c7", "c5"])
 
 
 if __name__ == "__main__":

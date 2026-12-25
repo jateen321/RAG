@@ -6,12 +6,16 @@ import { AnswerMarkdown } from './answer-markdown';
 import { AuthSession, useAuth } from './auth-gate';
 
 const API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || 'http://localhost:8000';
-const DEFAULT_EVIDENCE_WIDTH = 320;
-const MIN_EVIDENCE_WIDTH = 260;
+// Side panels default to a share of the window so the answer keeps ~63% of it:
+// library 15% + sources 22%. A width the user drags is kept instead.
+const LIBRARY_WIDTH_RATIO = 0.15;
+const EVIDENCE_WIDTH_RATIO = 0.22;
+const DEFAULT_EVIDENCE_WIDTH = 280;
+const MIN_EVIDENCE_WIDTH = 240;
 const MAX_EVIDENCE_WIDTH = 520;
 const EVIDENCE_WIDTH_STEP = 16;
-const DEFAULT_LIBRARY_WIDTH = 280;
-const MIN_LIBRARY_WIDTH = 220;
+const DEFAULT_LIBRARY_WIDTH = 200;
+const MIN_LIBRARY_WIDTH = 180;
 const MAX_LIBRARY_WIDTH = 480;
 const DEFAULT_HISTORY_HEIGHT = 230;
 const MIN_HISTORY_HEIGHT = 96;
@@ -25,6 +29,10 @@ type ResizePointerEvent = {
   currentTarget: HTMLDivElement;
   pointerId: number;
 };
+
+function ratioWidth(viewportWidth: number, ratio: number, min: number, max: number) {
+  return Math.round(Math.min(max, Math.max(min, viewportWidth * ratio)));
+}
 
 function evidenceWidthLimit(viewportWidth: number, libraryCollapsed: boolean, libraryWidth: number) {
   const availableWidth = viewportWidth - (libraryCollapsed ? 0 : libraryWidth) - 480;
@@ -54,6 +62,9 @@ type DocumentInfo = {
   pages?: number;
   source_type?: string;
   source_url?: string;
+  // Set by the API: true when DELETE /documents/{source} would accept it from
+  // this caller (an admin's shared library, or the user's own uploads).
+  deletable?: boolean;
 };
 
 type HealthResponse = {
@@ -102,10 +113,13 @@ type RetrievalDiagnostics = {
   source_concentration?: number;
 };
 
+// Per-step latencies in seconds, as the API reports them (keys ending in _s).
+type Timings = Partial<Record<string, number>>;
+
 type AskResponse = {
   answer: string;
   sources?: Source[];
-  timings?: { total_s?: number };
+  timings?: Timings;
   conversation_id?: string | null;
   exchange_id?: string;
   answer_basis?: 'documents' | 'web';
@@ -122,6 +136,7 @@ type Conversation = {
   answer?: string;
   sources?: Source[];
   totalSeconds?: number;
+  timings?: Timings;
   pending?: boolean;
   error?: string;
   answerBasis?: 'documents' | 'web';
@@ -160,6 +175,15 @@ type PendingUpload = {
   skippedOversize: number;
 };
 
+// Lives outside the dialog so progress keeps showing in the header after the dialog is closed.
+type UploadJob = {
+  selection: PendingUpload; // kept so clicking the header pill can reopen the dialog
+  total: number;
+  done: number;
+  current: string;
+  waiting: boolean;
+};
+
 type PromptImage = {
   file: File;
   previewUrl: string;
@@ -170,9 +194,11 @@ const MAX_PROMPT_IMAGE_BYTES = 10 * 1024 * 1024;
 const generatedImageUrl = (imageId: string) => `${API_URL}/generated-images/${encodeURIComponent(imageId)}`;
 
 const suggestions = [
-  'Summarize the main ideas in the indexed books',
-  "What does the CIL report say about India's coal production?",
-  'भाग्य और कर्म के संबंध को समझाइए',
+  'नचिकेता ने मृत्यु के बाद क्या होता है, यह यम से पूछा। यम ने जवाब टालने के लिए उसे कौन-कौन से आकर्षक वरदान देने चाहे?',
+  'How did Chandarava fool the forest animals into making him king, and what finally exposed him?',
+  'कौटिल्य के अर्थशास्त्र में राजा के spies का काम सिर्फ अपराध पकड़ना नहीं था—वे प्रजा की कौन-सी समस्याएँ पता लगाते थे?',
+  'कलिंग युद्ध के बाद अशोक ने “विजय” का अर्थ कैसे बदला?',
+  'The Gita says to act without attachment to results. What does it add to guard against using that teaching as an excuse for inaction?',
 ];
 
 class RequestError extends Error {
@@ -212,6 +238,51 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
+// Leaf steps in the order they run. Aggregates (retrieval_s, vector_retrieval_s,
+// total_s) are left out so no time is counted twice.
+const LATENCY_STEPS: Array<[key: string, label: string]> = [
+  ['history_s', 'Load chat history'],
+  ['contextualize_s', 'Follow-up check (LLM rewrite if needed)'],
+  ['direct_probe_s', 'Direct probe (embed + search)'],
+  ['query_planning_s', 'Plan queries (LLM)'],
+  ['embedding_s', 'Embed query (Gemini)'],
+  ['vector_search_s', 'Vector search (Chroma)'],
+  ['reranking_s', 'Fuse + rerank (LLM)'],
+  ['generation_s', 'Generate answer (LLM)'],
+  ['image_generation_s', 'Generate image'],
+  ['save_s', 'Save to history'],
+];
+
+function formatLatency(seconds: number) {
+  return seconds < 1 ? `${Math.round(seconds * 1000)} ms` : `${seconds.toFixed(2)} s`;
+}
+
+function LatencyBreakdown({ timings, route, web }: { timings: Timings; route?: string; web: boolean }) {
+  const total = timings.request_total_s ?? timings.total_s;
+  if (total == null) return null;
+  const rows = LATENCY_STEPS
+    .filter(([key]) => (timings[key] ?? 0) > 0)
+    .map(([key, label]) => [key === 'generation_s' && web ? 'Web search + answer (LLM)' : label, timings[key] as number] as const);
+  const other = total - rows.reduce((sum, [, seconds]) => sum + seconds, 0);
+  if (other >= 0.001) rows.push(['Other (untimed)', other]);
+  return (
+    <details className="latency-breakdown">
+      <summary>Latency breakdown · {formatLatency(total)}{route ? ` · ${route} route` : ''}</summary>
+      <table>
+        <tbody>
+          {rows.map(([label, seconds]) => (
+            <tr key={label}>
+              <th scope="row">{label}</th>
+              <td>{formatLatency(seconds)}</td>
+              <td>{Math.round((seconds / total) * 100)}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
+}
+
 function BookIcon({ youtube = false }: { youtube?: boolean }) {
   if (youtube) return <span className="video-icon" aria-hidden="true">▶</span>;
   return <span className="book-icon" aria-hidden="true"><span /><span /></span>;
@@ -224,19 +295,19 @@ function locationLabel(source: Source) {
   return source.page ? `Page ${source.page}` : 'PDF passage';
 }
 
-function sourceHref(source: Source, allowDocumentDownload: boolean) {
+// Guests may open shared sources too; the API decides which documents a
+// request can read, so the client never hides a link based on sign-in state.
+function sourceHref(source: Source) {
   if (source.timestamp_url) return source.timestamp_url;
   if (source.source_url) return source.source_url;
-  if (!allowDocumentDownload) return null;
   if (!['pdf', 'text', 'markdown'].includes(source.source_type || '')) return null;
   const encodedPath = source.source.split('/').map(encodeURIComponent).join('/');
   const pageAnchor = source.source_type === 'pdf' && source.page ? `#page=${source.page}` : '';
   return `${API_URL}/documents/${encodedPath}${pageAnchor}`;
 }
 
-function documentHref(document: DocumentInfo, allowDocumentDownload: boolean) {
+function documentHref(document: DocumentInfo) {
   if (document.source_type === 'youtube') return document.source_url || null;
-  if (!allowDocumentDownload) return null;
   if (!['pdf', 'text', 'markdown'].includes(document.source_type || '')) return null;
   const encodedPath = document.source.split('/').map(encodeURIComponent).join('/');
   return `${API_URL}/documents/${encodedPath}`;
@@ -255,6 +326,10 @@ export default function ChatWorkspace() {
   const { identity, checking: checkingAuth } = useAuth();
   const isAuthenticated = Boolean(identity);
   const isAdmin = identity?.is_admin === true;
+  // Signed-in users read the shared library plus their own uploads; admins
+  // curate the shared library; guests read the shared library.
+  const libraryLabel = isAuthenticated && !isAdmin ? 'Your library' : 'Shared library';
+  const libraryPhrase = isAuthenticated && !isAdmin ? 'your library' : 'the shared library';
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState('');
   const [question, setQuestion] = useState('');
@@ -267,6 +342,7 @@ export default function ChatWorkspace() {
   const [conversationHistory, setConversationHistory] = useState<ConversationSummary[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [loadingConversation, setLoadingConversation] = useState(false);
+  const [deletingSource, setDeletingSource] = useState<string | null>(null);
   const [activeSources, setActiveSources] = useState<Source[]>([]);
   const [passageViewer, setPassageViewer] = useState<PassageViewer | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -275,6 +351,8 @@ export default function ChatWorkspace() {
   const [contextMaxWidth, setContextMaxWidth] = useState(MAX_EVIDENCE_WIDTH);
   const [contextResizing, setContextResizing] = useState(false);
   const [libraryWidth, setLibraryWidth] = useState(DEFAULT_LIBRARY_WIDTH);
+  const libraryResizedByUser = useRef(false);
+  const evidenceResizedByUser = useRef(false);
   const [libraryMaxWidth, setLibraryMaxWidth] = useState(MAX_LIBRARY_WIDTH);
   const [libraryResizing, setLibraryResizing] = useState(false);
   const [historyHeight, setHistoryHeight] = useState(DEFAULT_HISTORY_HEIGHT);
@@ -282,8 +360,7 @@ export default function ChatWorkspace() {
   const [historyResizing, setHistoryResizing] = useState(false);
   const [mobileLibraryOpen, setMobileLibraryOpen] = useState(false);
   const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(null);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploadWaiting, setUploadWaiting] = useState(false);
+  const [uploadJob, setUploadJob] = useState<UploadJob | null>(null);
   const [youtubeOpen, setYoutubeOpen] = useState(false);
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [busyAction, setBusyAction] = useState<'upload' | 'youtube' | null>(null);
@@ -346,8 +423,23 @@ export default function ChatWorkspace() {
   useEffect(() => {
     if (!checkingAuth) void refreshHealth();
   }, [checkingAuth, identity?.uid, identity?.is_admin, refreshHealth]);
+  const previousUid = useRef<string | null>(null);
   useEffect(() => {
     if (checkingAuth) return;
+    const signedOut = previousUid.current !== null && !identity;
+    previousUid.current = identity?.uid ?? null;
+    if (signedOut) {
+      // Signing out ends access on the server, but whatever the page already
+      // loaded would otherwise stay on screen: the open chat, its citations,
+      // and any passage from a private upload. Clear it so the next person at
+      // this computer starts from an empty guest session.
+      setConversations([]);
+      setActiveSources([]);
+      setPassageViewer(null);
+      setEditingMessageId(null);
+      setEditedQuestion('');
+      setQuestion('');
+    }
     if (identity) {
       void refreshConversationHistory(true);
     } else {
@@ -368,7 +460,12 @@ export default function ChatWorkspace() {
   useEffect(() => {
     const fitEvidencePanel = () => {
       setContextMaxWidth(evidenceWidthLimit(window.innerWidth, sidebarCollapsed, libraryWidth));
-      setContextWidth((width) => clampEvidenceWidth(width, window.innerWidth, sidebarCollapsed, libraryWidth));
+      setContextWidth((width) => clampEvidenceWidth(
+        evidenceResizedByUser.current
+          ? width
+          : ratioWidth(window.innerWidth, EVIDENCE_WIDTH_RATIO, MIN_EVIDENCE_WIDTH, MAX_EVIDENCE_WIDTH),
+        window.innerWidth, sidebarCollapsed, libraryWidth,
+      ));
     };
     fitEvidencePanel();
     window.addEventListener('resize', fitEvidencePanel);
@@ -377,7 +474,12 @@ export default function ChatWorkspace() {
   useEffect(() => {
     const fitLibraryPanel = () => {
       setLibraryMaxWidth(libraryWidthLimit(window.innerWidth, contextCollapsed, contextWidth));
-      setLibraryWidth((width) => clampLibraryWidth(width, window.innerWidth, contextCollapsed, contextWidth));
+      setLibraryWidth((width) => clampLibraryWidth(
+        libraryResizedByUser.current
+          ? width
+          : ratioWidth(window.innerWidth, LIBRARY_WIDTH_RATIO, MIN_LIBRARY_WIDTH, MAX_LIBRARY_WIDTH),
+        window.innerWidth, contextCollapsed, contextWidth,
+      ));
     };
     fitLibraryPanel();
     window.addEventListener('resize', fitLibraryPanel);
@@ -492,6 +594,7 @@ export default function ChatWorkspace() {
         answer: data.answer,
         sources: data.sources ?? [],
         totalSeconds: data.timings?.total_s,
+        timings: data.timings,
         answerBasis: data.answer_basis,
         retrieval: data.retrieval,
         generatedImageUrl: data.generated_image_id ? generatedImageUrl(data.generated_image_id) : undefined,
@@ -532,6 +635,7 @@ export default function ChatWorkspace() {
       answer: undefined,
       sources: undefined,
       totalSeconds: undefined,
+      timings: undefined,
       answerBasis: undefined,
       retrieval: undefined,
       generatedImageUrl: undefined,
@@ -550,6 +654,7 @@ export default function ChatWorkspace() {
         answer: data.answer,
         sources: data.sources ?? [],
         totalSeconds: data.timings?.total_s,
+        timings: data.timings,
         answerBasis: data.answer_basis,
         retrieval: data.retrieval,
         generatedImageUrl: data.generated_image_id ? generatedImageUrl(data.generated_image_id) : undefined,
@@ -592,6 +697,24 @@ export default function ChatWorkspace() {
       await refreshConversationHistory();
     } catch (error) {
       setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Could not delete the conversation.' });
+    }
+  }
+
+  async function removeDocument(source: string) {
+    const warning = isAdmin
+      ? `Remove “${source}” from the shared library? Every user loses it from search and answers. The file itself is kept.`
+      : `Delete “${source}” from your library? This cannot be undone.`;
+    if (!window.confirm(warning)) return;
+    setDeletingSource(source);
+    try {
+      const encodedPath = source.split('/').map(encodeURIComponent).join('/');
+      const result = await requestJson<{ chunks_removed: number }>(`/documents/${encodedPath}`, { method: 'DELETE' });
+      setNotice({ tone: 'success', text: `Removed “${source}” (${result.chunks_removed} passages).` });
+      await refreshHealth();
+    } catch (error) {
+      setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Could not delete the document.' });
+    } finally {
+      setDeletingSource(null);
     }
   }
 
@@ -646,22 +769,24 @@ export default function ChatWorkspace() {
 
   function closeUploadDialog() {
     setPendingUpload(null);
-    setUploadProgress(0);
     if (fileInput.current) fileInput.current.value = '';
     if (folderInput.current) folderInput.current.value = '';
   }
 
   async function uploadDocument() {
-    if (!pendingUpload) return;
+    // Snapshot the selection: the user may close the dialog (clearing pendingUpload) while this keeps running.
+    const job = pendingUpload;
+    if (!job) return;
     setBusyAction('upload');
-    setUploadProgress(0);
+    setUploadJob({ selection: job, total: job.files.length, done: 0, current: job.files[0]?.name ?? '', waiting: false });
     const indexed: string[] = [];
     const failures: string[] = [];
 
-    for (const [index, file] of pendingUpload.files.entries()) {
+    for (const [index, file] of job.files.entries()) {
+      setUploadJob((current) => current && { ...current, done: index, current: file.name });
       const body = new FormData();
       body.append('file', file);
-      if (pendingUpload.folderName && file.webkitRelativePath) body.append('relative_path', file.webkitRelativePath);
+      if (job.folderName && file.webkitRelativePath) body.append('relative_path', file.webkitRelativePath);
       const startedAt = Date.now();
       for (let attempt = 0; ; attempt += 1) {
         try {
@@ -675,28 +800,29 @@ export default function ChatWorkspace() {
           // Busy Retry-After is the other holder's lease expiry, not when its import ends, so poll instead.
           const delay = BUSY_RETRY_DELAYS_MS[attempt] ?? BUSY_RETRY_INTERVAL_MS;
           if (error instanceof RequestError && error.status === 429 && error.reason === 'busy' && Date.now() - startedAt + delay <= BUSY_WAIT_BUDGET_MS) {
-            setUploadWaiting(true);
+            setUploadJob((current) => current && { ...current, waiting: true });
             await new Promise((resolve) => setTimeout(resolve, delay));
             continue;
           }
           failures.push(`${file.name}: ${error instanceof Error ? error.message : 'could not be indexed'}`);
           break;
         } finally {
-          setUploadWaiting(false);
+          setUploadJob((current) => current && { ...current, waiting: false });
         }
       }
-      setUploadProgress(index + 1);
+      setUploadJob((current) => current && { ...current, done: index + 1 });
     }
 
     if (indexed.length) await refreshHealth();
     if (failures.length) {
-      setNotice({ tone: 'error', text: `Indexed ${indexed.length} of ${pendingUpload.files.length}. ${failures.length} failed. ${failures[0]}` });
-    } else if (pendingUpload.folderName) {
-      setNotice({ tone: 'success', text: `${indexed.length} documents from ${pendingUpload.folderName} were indexed.` });
+      setNotice({ tone: 'error', text: `Indexed ${indexed.length} of ${job.files.length}. ${failures.length} failed. ${failures[0]}` });
+    } else if (job.folderName) {
+      setNotice({ tone: 'success', text: `${indexed.length} documents from ${job.folderName} were indexed.` });
     } else {
       setNotice({ tone: 'success', text: `${indexed[0]} indexed successfully.` });
     }
     closeUploadDialog();
+    setUploadJob(null);
     setBusyAction(null);
   }
 
@@ -726,6 +852,7 @@ export default function ChatWorkspace() {
   const isAsking = conversations.some((message) => message.pending);
 
   function resizeEvidenceTo(width: number) {
+    evidenceResizedByUser.current = true;
     setContextWidth(clampEvidenceWidth(width, window.innerWidth, sidebarCollapsed, libraryWidth));
   }
 
@@ -761,6 +888,7 @@ export default function ChatWorkspace() {
   }
 
   function resizeLibraryTo(width: number) {
+    libraryResizedByUser.current = true;
     setLibraryWidth(clampLibraryWidth(width, window.innerWidth, contextCollapsed, contextWidth));
   }
 
@@ -859,7 +987,7 @@ export default function ChatWorkspace() {
   }
 
   function openCitation(source: Source) {
-    const href = sourceHref(source, isAuthenticated);
+    const href = sourceHref(source);
     if (source.source_type === 'web' && href) {
       window.open(href, '_blank', 'noopener,noreferrer');
       return;
@@ -899,11 +1027,11 @@ export default function ChatWorkspace() {
         </div>
 
         <button className="new-chat" type="button" onClick={startNewConversation}>
-          <span aria-hidden="true">＋</span> New conversation
+          <span aria-hidden="true">＋</span> New chat
         </button>
 
         <div className="history-heading">{isAuthenticated ? 'Recent conversations' : 'Guest session'}</div>
-        <div className="conversation-history" aria-label="Saved conversations" style={{ height: historyHeight, flexBasis: historyHeight }}>
+        <div className="conversation-history" aria-label="Saved conversations" style={{ maxHeight: historyHeight }}>
           {conversationHistory.map((conversation) => (
             <div className={`history-item ${activeConversationId === conversation.id ? 'active' : ''}`} key={conversation.id}>
               <button className="history-open" type="button" onClick={() => void loadConversation(conversation.id)} disabled={loadingConversation} title={conversation.title}>
@@ -941,15 +1069,15 @@ export default function ChatWorkspace() {
         />
 
         <div className="library-heading">
-          <span>{isAuthenticated && !isAdmin ? 'Your library' : 'Shared library'}</span>
-          <span className="library-count">{isAuthenticated ? health?.documents?.length ?? '—' : '—'}</span>
+          <span>{libraryLabel}</span>
+          <span className="library-count">{health?.documents?.length ?? '—'}</span>
         </div>
 
         <div className="document-list">
           {!health && !healthError && <div className="library-loading"><span /><span /><span /></div>}
           {healthError && <button className="inline-error" type="button" onClick={() => void refreshHealth()}>{healthError} <strong>Retry</strong></button>}
-          {isAuthenticated && health?.documents?.map((document) => {
-            const href = documentHref(document, isAuthenticated);
+          {health?.documents?.map((document) => {
+            const href = documentHref(document);
             const content = <>
               <BookIcon youtube={document.source_type === 'youtube'} />
               <span>
@@ -958,25 +1086,45 @@ export default function ChatWorkspace() {
               </span>
             </>;
 
-            return href ? (
-              <a className="document-card" href={href} key={document.source} title={`Open ${document.source}`} target="_blank" rel="noopener noreferrer">
+            const card = href ? (
+              <a className="document-card" href={href} title={`Open ${document.source}`} target="_blank" rel="noopener noreferrer">
                 {content}
               </a>
             ) : (
-              <div className="document-card" key={document.source} title={`${document.source} cannot be opened because its source URL is unavailable.`}>
+              <div className="document-card" title={`${document.source} cannot be opened because its source URL is unavailable.`}>
                 {content}
               </div>
             );
+
+            // The delete button sits beside the card, not inside it: a button
+            // nested in a link is invalid HTML and confuses screen readers.
+            return (
+              <div className="document-row" key={document.source}>
+                {card}
+                {document.deletable && (
+                  <button
+                    className="document-delete"
+                    type="button"
+                    onClick={() => void removeDocument(document.source)}
+                    disabled={deletingSource !== null}
+                    aria-label={`Delete ${document.source}`}
+                    title={isAdmin ? 'Remove from the shared library' : 'Delete from your library'}
+                  >
+                    {deletingSource === document.source ? '…' : '×'}
+                  </button>
+                )}
+              </div>
+            );
           })}
-          {isAuthenticated && health?.documents?.length === 0 && <p className="empty-library">{isAdmin ? 'The shared library is empty. Add a source to make it available to guests.' : 'Your library is empty. Upload a document to get started.'}</p>}
-          {!isAuthenticated && health && <p className="empty-library">Sign in to inspect sources and save your conversations.</p>}
+          {health?.documents?.length === 0 && <p className="empty-library">{isAuthenticated ? (isAdmin ? 'The shared library is empty. Add a source to make it available to everyone.' : 'Your library is empty. Upload a document to get started.') : 'The shared library is empty.'}</p>}
+          {!isAuthenticated && health && <p className="empty-library">Sign in to upload your own documents and save your conversations.</p>}
         </div>
 
         <div className={`index-status ${healthError ? 'offline' : ''}`}>
           <span className="status-dot" />
           <span>
             <strong>{healthError ? 'Server unavailable' : health ? 'Knowledge base ready' : 'Connecting…'}</strong>
-            <small>{health?.total_chunks != null ? `${health.total_chunks} passages indexed` : health ? `Ask a question to search ${isAuthenticated && !isAdmin ? 'your library' : 'the shared library'}.` : 'Checking your library'}</small>
+            <small>{health?.total_chunks != null ? `${health.total_chunks} passages indexed` : health ? `Ask a question to search ${libraryPhrase}.` : 'Checking the library'}</small>
           </span>
         </div>
       </aside>
@@ -989,22 +1137,31 @@ export default function ChatWorkspace() {
             <button className="sidebar-toggle" type="button" onClick={toggleLibrary} aria-label="Toggle library sidebar" aria-controls="library-sidebar">
               <span /><span /><span />
             </button>
-            <div><span className="eyebrow">STUDY WORKSPACE</span><h1>Ask your books</h1></div>
+            <div><span className="eyebrow">STUDY WORKSPACE</span><div className="title-line"><h1>Ask your books</h1><AuthSession /></div></div>
+            {uploadJob && (
+              <button type="button" className="index-progress" onClick={() => setPendingUpload(uploadJob.selection)} aria-live="polite" aria-label={`Indexing ${uploadJob.current}. Show progress`} title="Show indexing progress">
+                <span className="index-progress-spinner" aria-hidden="true" />
+                <span className="index-progress-text">
+                  <strong>{uploadJob.waiting ? 'Waiting for another import…' : `Indexing ${Math.min(uploadJob.done + 1, uploadJob.total)}/${uploadJob.total}`}</strong>
+                  <small>{uploadJob.current}</small>
+                </span>
+                <span className="index-progress-bar" aria-hidden="true"><span style={{ width: `${(uploadJob.done / uploadJob.total) * 100}%` }} /></span>
+              </button>
+            )}
           </div>
           {isAuthenticated && (
-            <div className="header-actions" role="group" aria-label={isAdmin ? 'Manage shared sources' : 'Manage your sources'}>
-              <button type="button" onClick={() => fileInput.current?.click()} aria-label={isAdmin ? 'Add a shared document' : 'Upload a document'} title={isAdmin ? 'Add a shared document' : 'Upload a document'}>
-                <span aria-hidden="true">↑</span><span className="header-action-label">{isAdmin ? 'Add a document' : 'Upload a document'}</span>
+            <div className="header-actions" role="group" aria-label="Manage your library">
+              <button type="button" onClick={() => fileInput.current?.click()} disabled={busyAction === 'upload'} aria-label="Upload PDF / TXT / MD" title="Upload PDF / TXT / MD">
+                <span aria-hidden="true">↑</span><span className="header-action-label">Upload PDF / TXT / MD</span>
               </button>
-              <button type="button" onClick={() => folderInput.current?.click()} aria-label={isAdmin ? 'Add a shared folder' : 'Upload a folder'} title={isAdmin ? 'Add a shared folder' : 'Upload a folder'}>
-                <span aria-hidden="true">▤</span><span className="header-action-label">{isAdmin ? 'Add a folder' : 'Upload a folder'}</span>
+              <button type="button" onClick={() => folderInput.current?.click()} disabled={busyAction === 'upload'} aria-label="Upload a folder" title="Upload a folder">
+                <span aria-hidden="true">▤</span><span className="header-action-label">Upload a folder</span>
               </button>
-              <button type="button" onClick={() => setYoutubeOpen(true)} aria-label="Add YouTube" title="Add YouTube">
-                <span aria-hidden="true">▶</span><span className="header-action-label">Add YouTube</span>
+              <button type="button" onClick={() => setYoutubeOpen(true)} aria-label="Add YouTube video or playlist" title="Add YouTube video or playlist">
+                <span aria-hidden="true">▶</span><span className="header-action-label">Add YouTube video or playlist</span>
               </button>
             </div>
           )}
-          <AuthSession />
           <input ref={fileInput} className="visually-hidden" type="file" accept="application/pdf,text/plain,text/markdown,.pdf,.txt,.md" onChange={chooseFile} tabIndex={-1} aria-hidden="true" />
           <input
             ref={(node) => {
@@ -1027,9 +1184,9 @@ export default function ChatWorkspace() {
         {!hasConversation ? (
           <div className="welcome-state">
             <div className="welcome-seal">अ</div>
-            <p className="eyebrow">{isAuthenticated && !isAdmin ? 'YOUR INDEXED KNOWLEDGE' : 'SHARED INDEXED KNOWLEDGE'}</p>
+          <p className="eyebrow">{isAuthenticated ? 'YOUR INDEXED KNOWLEDGE' : 'SHARED INDEXED KNOWLEDGE'}</p>
             <h2>Read less. Understand more.</h2>
-            <p className="welcome-copy">Ask in English or Hindi. Every answer is grounded in {isAuthenticated && !isAdmin ? 'your private library' : 'the shared library'} and linked back to its source.</p>
+            <p className="welcome-copy">Ask in English or Hindi. Every answer is grounded in {isAuthenticated ? 'your library' : 'the shared library'} and linked back to its source.</p>
             <div className="suggestion-list">
               {suggestions.map((suggestion) => (
                 <button key={suggestion} type="button" onClick={() => void ask(suggestion)} disabled={isAsking}>
@@ -1071,6 +1228,7 @@ export default function ChatWorkspace() {
                   <div className="assistant-badge">स</div>
                   <div className="answer-content">
                     <div className="answer-heading"><strong>Gyaan Sarthi</strong>{message.totalSeconds != null && <small>{message.totalSeconds.toFixed(1)}s · {message.sources?.length ?? 0} sources</small>}</div>
+                    {isAdmin && message.timings && <LatencyBreakdown timings={message.timings} route={message.retrieval?.route} web={message.answerBasis === 'web'} />}
                     {message.pending && <LoadingAnswer web={message.answerBasis === 'web'} />}
                     {message.error && <div className="answer-error"><strong>I couldn’t answer that.</strong><p>{message.error}</p><button type="button" onClick={() => void ask(message.question, undefined, { useWeb: Boolean(message.requestedWeb), generateImage: Boolean(message.requestedImage) })}>Try again</button></div>}
                     {message.answer && <AnswerMarkdown text={message.answer} sources={message.sources} onCitationClick={(source) => openCitation(source as Source)} />}
@@ -1089,7 +1247,7 @@ export default function ChatWorkspace() {
                         </button>
                         <div className="inline-sources">
                           {message.sources.map((source, index) => {
-                            const href = sourceHref(source, isAuthenticated);
+                            const href = sourceHref(source);
                             const content = <><strong>{index + 1}. {locationLabel(source)}</strong><span>{source.source}</span></>;
                             return source.preview
                               ? <button type="button" onClick={() => void viewPassage(source)} aria-label={`View cited passage from ${source.source}`} key={`${source.source}-${index}`}>{content}</button>
@@ -1119,7 +1277,7 @@ export default function ChatWorkspace() {
                 <button type="button" onClick={clearPromptImage} aria-label="Remove attached image" title="Remove image">×</button>
               </div>
             )}
-            <textarea value={question} onChange={(event) => setQuestion(event.target.value)} onPaste={isAuthenticated ? pastePromptImage : undefined} onKeyDown={handleQuestionKey} aria-label="Ask a question" placeholder={`Ask a question about ${isAuthenticated && !isAdmin ? 'your library' : 'the shared library'}…`} rows={1} maxLength={2000} />
+            <textarea value={question} onChange={(event) => setQuestion(event.target.value)} onPaste={isAuthenticated ? pastePromptImage : undefined} onKeyDown={handleQuestionKey} aria-label="Ask a question" placeholder={`Ask a question about ${libraryPhrase}…`} rows={1} maxLength={2000} />
             <div className="composer-footer">
               <div className="composer-tools">
                 {isAuthenticated ? (
@@ -1175,7 +1333,7 @@ export default function ChatWorkspace() {
             <h2>Sources for this answer.</h2>
             <div className="source-list">
               {activeSources.map((source, index) => {
-                const href = sourceHref(source, isAuthenticated);
+                const href = sourceHref(source);
                 const content = (
                   <>
                     <div className="source-card-head"><span>{String(index + 1).padStart(2, '0')}</span><strong>{locationLabel(source)}</strong></div>
@@ -1215,10 +1373,10 @@ export default function ChatWorkspace() {
             <button className="modal-close" type="button" onClick={() => setPassageViewer(null)} aria-label="Close passage">×</button>
             <p className="eyebrow">RETRIEVED EVIDENCE</p>
             <h2 id="passage-title">{locationLabel(passageViewer.source)}</h2>
-            {sourceHref(passageViewer.source, isAuthenticated) ? (
+            {sourceHref(passageViewer.source) ? (
               <a
                 className="passage-source passage-source-link"
-                href={sourceHref(passageViewer.source, isAuthenticated) || undefined}
+                href={sourceHref(passageViewer.source) || undefined}
                 target="_blank"
                 rel="noreferrer"
                 aria-label={`Open ${passageViewer.source.video_title || passageViewer.source.source} at ${locationLabel(passageViewer.source)}`}
@@ -1238,8 +1396,8 @@ export default function ChatWorkspace() {
 
             <div className="modal-actions">
               <button type="button" className="secondary" onClick={() => setPassageViewer(null)}>Close</button>
-              {sourceHref(passageViewer.source, isAuthenticated) && (
-                <a className="primary" href={sourceHref(passageViewer.source, isAuthenticated) || undefined} target="_blank" rel="noreferrer">
+              {sourceHref(passageViewer.source) && (
+                <a className="primary" href={sourceHref(passageViewer.source) || undefined} target="_blank" rel="noreferrer">
                   Open original at {locationLabel(passageViewer.source)}
                 </a>
               )}
@@ -1254,13 +1412,13 @@ export default function ChatWorkspace() {
             <button className="modal-close" type="button" onClick={closeUploadDialog} aria-label="Close">×</button>
             <span className="modal-icon">{pendingUpload.folderName ? 'DIR' : 'DOC'}</span>
             <p className="eyebrow">ADD TO YOUR LIBRARY</p>
-            <h2 id="upload-title">Index this {pendingUpload.folderName ? 'folder' : 'document'}?</h2>
+            <h2 id="upload-title">{uploadJob ? 'Indexing' : 'Index'} this {pendingUpload.folderName ? 'folder' : 'document'}{uploadJob ? '…' : '?'}</h2>
             <p className="modal-copy">Gyaan Sarthi will extract the text, create searchable passages, and preserve the selected folder path in your local library.</p>
             <div className="selected-file"><BookIcon /><span><strong>{pendingUpload.folderName || pendingUpload.files[0].name}</strong><small>{pendingUpload.folderName ? `${pendingUpload.files.length} supported document${pendingUpload.files.length === 1 ? '' : 's'} (including nested folders)` : `${(pendingUpload.files[0].size / 1024 / 1024).toFixed(1)} MB`}</small></span></div>
             {pendingUpload.folderName && (pendingUpload.skippedUnsupported > 0 || pendingUpload.skippedOversize > 0) && (
               <p className="selection-note">Skipped: {pendingUpload.skippedUnsupported} unsupported, {pendingUpload.skippedOversize} over 500 MB.</p>
             )}
-            <div className="modal-actions"><button type="button" className="secondary" onClick={closeUploadDialog} disabled={busyAction === 'upload'}>Cancel</button><button type="button" className="primary" onClick={() => void uploadDocument()} disabled={busyAction === 'upload'}>{busyAction === 'upload' ? (uploadWaiting ? `Waiting for another import… (${uploadProgress}/${pendingUpload.files.length})` : `Indexing ${uploadProgress}/${pendingUpload.files.length}…`) : 'Upload & index'}</button></div>
+            <div className="modal-actions"><button type="button" className="secondary" onClick={closeUploadDialog}>{uploadJob ? 'Hide' : 'Cancel'}</button><button type="button" className="primary" onClick={() => void uploadDocument()} disabled={busyAction === 'upload'}>{uploadJob ? (uploadJob.waiting ? `Waiting for another import… (${uploadJob.done}/${uploadJob.total})` : `Indexing ${Math.min(uploadJob.done + 1, uploadJob.total)}/${uploadJob.total}…`) : 'Upload & index'}</button></div>
           </section>
         </div>
       )}

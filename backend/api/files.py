@@ -10,7 +10,6 @@ from config import (
     DATA_DIR,
     FIREBASE_PROJECT_ID,
     GENERATED_IMAGE_DIR,
-    LEGACY_ADMIN_UID,
     SHARED_CORPUS_OWNER_ID,
 )
 from document_ingester import SUPPORTED_DOCUMENT_EXTENSIONS
@@ -84,13 +83,24 @@ def resolve_data_document(
         raise ValueError("The document must be located inside the data directory.")
     if candidate.suffix.lower() not in SUPPORTED_DOCUMENT_EXTENSIONS:
         raise ValueError("Only PDF, TXT, and Markdown files can be indexed.")
-    if not candidate.is_file() and owner_id in {LEGACY_ADMIN_UID, SHARED_CORPUS_OWNER_ID}:
+    if not candidate.is_file() and owner_id == SHARED_CORPUS_OWNER_ID:
         legacy_root = Path(data_root).resolve()
         legacy_candidate = (legacy_root / relative_path).resolve()
         if (
             legacy_candidate.parent == legacy_root or legacy_root in legacy_candidate.parents
         ) and legacy_candidate.is_file():
             candidate = legacy_candidate
+    # Per-owner folders live under data/users/<hash>/. A file there may only be
+    # returned by a lookup for that same owner. Without this, the legacy
+    # fallback above (which guests use via the shared library) resolves
+    # "users/<hash>/notes.txt" against all of data/ and leaks a private upload.
+    users_root = Path(data_root).resolve() / "users"
+    if _is_within(candidate, users_root) and not _is_within(candidate, root):
+        raise ValueError(f"Document not found: {filename}")
     if not candidate.is_file():
         raise ValueError(f"Document not found: {filename}")
     return candidate
+
+
+def _is_within(path: Path, directory: Path) -> bool:
+    return path == directory or directory in path.parents

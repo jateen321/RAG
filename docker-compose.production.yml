@@ -10,6 +10,11 @@ services:
       RAG_RATE_LIMIT_ENABLED: "1"
       REDIS_URL: redis://redis:6379/0
       SESSION_COOKIE_SECURE: "1"
+      # Outside Google Cloud, Firebase Admin needs a service-account key to
+      # mint session cookies. It is mounted read-only and never baked into the image.
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase_admin
+    secrets:
+      - firebase_admin
     volumes:
       - ./chroma_db:/app/chroma_db
       - ./data:/app/data
@@ -17,7 +22,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/')"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -33,8 +38,6 @@ services:
         NEXT_PUBLIC_FIREBASE_API_KEY: ${NEXT_PUBLIC_FIREBASE_API_KEY}
         NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN}
         NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${NEXT_PUBLIC_FIREBASE_PROJECT_ID}
-        NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ${NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET}
-        NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID}
         NEXT_PUBLIC_FIREBASE_APP_ID: ${NEXT_PUBLIC_FIREBASE_APP_ID}
     restart: unless-stopped
     depends_on:
@@ -89,3 +92,8 @@ volumes:
   redis_data:
   caddy_data:
   caddy_config:
+
+secrets:
+  # Firebase Admin service-account JSON, created on the VM and never committed.
+  firebase_admin:
+    file: ./secrets/firebase-admin.json

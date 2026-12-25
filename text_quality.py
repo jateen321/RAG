@@ -20,11 +20,15 @@ The signals (see page_metrics):
 
 from __future__ import annotations  # 3.9-safe: makes annotations lazy strings
 
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 
 # ── Decision thresholds (tunable) ────────────────────────────────────
 MIN_DEVA_PCT    = 30   # ≥ this % Devanagari → accept as real Hindi
 MAX_JUNK_HINDI  = 5    # Hindi pages may carry a few extra symbols
+MAX_ALIEN_HINDI = 3    # % of letters neither ASCII nor Devanagari (tuned: clean Hindi 0.0, legacy-font min 12.5)
 MIN_LATIN_PCT   = 40   # ≥ this % Latin letters → looks English-ish
 MAX_JUNK_ENG    = 8    # English pages should be almost symbol-free (tuned: clean≤4.9, gibberish=13.7)
 MIN_ENGWORD_PCT = 35   # ≥ this % of tokens must be real words (tuned: gibberish=16.6, clean≥53)
@@ -38,13 +42,18 @@ _DEVA_LO, _DEVA_HI = "ऀ", "ॿ"
 
 def _load_english_words() -> set:
     """Load real English words for the 'real-word' check.
-    Returns an empty set if no system wordlist exists (e.g. some Linux images)."""
+    Returns an empty set if no system wordlist exists. Every English page then
+    scores 0% real words and is sent to OCR: correct, but far slower."""
     for path in ("/usr/share/dict/words", "/usr/dict/words"):
         try:
             with open(path) as f:
                 return {w.strip().lower() for w in f if len(w.strip()) > 1}
         except FileNotFoundError:
             continue
+    logger.warning(
+        "No English word list in /usr/share/dict: every English PDF page will be "
+        "sent to OCR. On Debian/Ubuntu, install the 'wamerican' package."
+    )
     return set()
 
 
@@ -54,7 +63,13 @@ WORDS = _load_english_words()
 def page_metrics(text: str) -> dict | None:
     """Return quality percentages for one page, or None if the page has no text.
 
-    Keys (all 0–100): deva, latin, junk, engword
+    Keys (all 0–100): deva, latin, junk, engword, alien
+
+    alien is the share of letters/digits that are neither ASCII nor
+    Devanagari. A legacy Hindi font (non-Unicode glyph map) leaks characters
+    such as ȱ, Ē, µ, ³ into an otherwise Devanagari page. Python counts them
+    as alphanumeric, so `junk` never sees them and the page looked clean:
+    सम्पूर्ण-चाणक्य-नीति.pdf routed 369 of 379 pages to 'direct'.
     """
     non_space = [c for c in text if not c.isspace()]
     total = len(non_space)
@@ -70,6 +85,11 @@ def page_metrics(text: str) -> dict | None:
         and c not in COMMON_PUNCT
     )
 
+    alnum = [c for c in non_space if c.isalnum()]
+    alien = sum(
+        1 for c in alnum if not c.isascii() and not (_DEVA_LO <= c <= _DEVA_HI)
+    )
+
     tokens = re.findall(r"[A-Za-z]{2,}", text)
     real = sum(1 for t in tokens if t.lower() in WORDS)
     engword = (real / len(tokens) * 100) if tokens else 0.0
@@ -79,6 +99,7 @@ def page_metrics(text: str) -> dict | None:
         "latin": 100 * latin / total,
         "junk": 100 * junk / total,
         "engword": engword,
+        "alien": (100 * alien / len(alnum)) if alnum else 0.0,
     }
 
 
@@ -88,8 +109,14 @@ def choose_method(text: str) -> str:
     if m is None:
         return "ocr"  # no text layer at all → scanned image page
 
-    # real Hindi (Unicode Devanagari, few stray symbols)
-    if m["deva"] > MIN_DEVA_PCT and m["junk"] < MAX_JUNK_HINDI:
+    # real Hindi (Unicode Devanagari, few stray symbols, no legacy-font glyphs).
+    # alien is checked only here: English pages legitimately carry accented
+    # transliteration (S'ráddha, Bráhmaṇás) and are judged by the rules below.
+    if (
+        m["deva"] > MIN_DEVA_PCT
+        and m["junk"] < MAX_JUNK_HINDI
+        and m["alien"] < MAX_ALIEN_HINDI
+    ):
         return "direct"
 
     # real English (Latin letters, symbol-free, and actually real words)

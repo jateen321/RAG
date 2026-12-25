@@ -72,14 +72,66 @@ def _rank_expected_source(question: dict, chunks: list[dict]) -> int | None:
     if mode == "none" or not sources:
         return None
 
-    expected_pages = set(question.get("expected_pages") or [])
     for rank, chunk in enumerate(chunks, 1):
         if chunk["source"] not in sources:
             continue
-        if mode == "page" and chunk["page"] not in expected_pages:
+        if mode == "page" and chunk["page"] not in expected_pages_for(question, chunk["source"]):
             continue
         return rank
     return None
+
+
+def expected_pages_for(question: dict, source: str) -> set:
+    """Pages that count for one source.
+
+    ``expected_pages`` applies to every expected source, which is right for
+    duplicate copies of one book (same page numbers). When the answer is also
+    in a *different* book, ``expected_pages_by_source`` gives that book its own
+    pages, so page 66 of book A never makes page 66 of book B count.
+    """
+    by_source = question.get("expected_pages_by_source") or {}
+    if source in by_source:
+        return set(by_source[source])
+    return set(question.get("expected_pages") or [])
+
+
+_WS = re.compile(r"\s+")
+
+
+def _evidence_set(question: dict) -> list[str]:
+    """Evidence sentences a complete answer needs.
+
+    ``evidence_set`` lists several when the answer is spread over passages
+    (a list of practices, two halves of a story, two books). Otherwise the
+    single ``evidence`` is used, so every answerable question gets the metric.
+    """
+    if question.get("evidence_set"):
+        return list(question["evidence_set"])
+    return [question["evidence"]] if question.get("evidence") else []
+
+
+def _evidence_recall(question: dict, chunks: list[dict]) -> tuple[int, int]:
+    """(found, total): evidence sentences contained in a retrieved chunk's text.
+
+    Chunk-level, so stricter than the page match behind retrieval_hit: a chunk
+    from the right page that holds a different passage does not count. Any
+    retrieved chunk counts, whatever its source, because an exact evidence
+    sentence found in another copy or book still puts the answer in context.
+    Valid only while each evidence sentence fits inside one chunk; checked for
+    all 86 answerable questions on 2026-12-20 (FINDINGS §79).
+    """
+    evidence = [_WS.sub(" ", e).strip() for e in _evidence_set(question)]
+    texts = [_WS.sub(" ", c.get("text") or "").strip() for c in chunks]
+    found = sum(any(e in t for t in texts) for e in evidence)
+    return found, len(evidence)
+
+
+def _found_by(chunk: dict) -> str | None:
+    """'vector', 'bm25' or 'both' for a hybrid chunk; None for other modes."""
+    if "vector_rank" not in chunk:
+        return None
+    sides = [name for name in ("vector", "bm25") if chunk.get(f"{name}_rank")]
+    return "both" if len(sides) == 2 else (sides[0] if sides else None)
 
 
 def _has_expected_citation(answer: str, pages: list[int]) -> bool:
@@ -117,6 +169,24 @@ def _retrieve_result(question: str, top_k: int, retrieval_mode: str) -> dict:
             "timings": {"query_planning_s": 0.0, "vector_retrieval_s": 0.0,
                         "reranking_s": 0.0, "retrieval_s": 0.0},
         }
+    if retrieval_mode == "hybrid":
+        from retrieval_pipeline import retrieve_hybrid
+
+        started = time.perf_counter()
+        chunks = retrieve_hybrid(question, top_k=top_k)
+        elapsed = round(time.perf_counter() - started, 3)
+        return {
+            "chunks": chunks,
+            "queries": [question],
+            "raw_candidate_count": len(chunks),
+            "unique_candidate_count": len(chunks),
+            "distinct_candidate_count": len(chunks),
+            "rerank_candidate_count": 0,
+            "context_character_count": sum(len(c.get("text", "")) for c in chunks),
+            "route": "hybrid",
+            "timings": {"query_planning_s": 0.0, "vector_retrieval_s": elapsed,
+                        "reranking_s": 0.0, "retrieval_s": elapsed},
+        }
     if retrieval_mode == "pipeline":
         from retrieval_pipeline import retrieve_context
 
@@ -138,11 +208,16 @@ def evaluate(
     top_k: int,
     generate: bool = False,
     retrieval_mode: str = "direct",
+    pace_s: float = 0.0,
 ) -> dict:
     rows = []
     total_latency = 0.0
 
-    for item in dataset:
+    for index, item in enumerate(dataset):
+        # Query embedding has no retry, and the free tier allows 100 embed
+        # requests per minute (FINDINGS §68). Pacing keeps a full run under it.
+        if pace_s and index:
+            time.sleep(pace_s)
         sources = _expected_sources(item)
         unanswerable = item.get("category") == "unanswerable"
 
@@ -152,6 +227,7 @@ def evaluate(
         latency = time.perf_counter() - started_at
         total_latency += latency
         rank = _rank_expected_source(item, chunks)
+        evidence_found, evidence_total = _evidence_recall(item, chunks)
 
         row = {
             "id": item["id"],
@@ -161,6 +237,12 @@ def evaluate(
             "difficulty": item.get("difficulty", "n/a"),
             "retrieval_hit": None if unanswerable else rank is not None,
             "first_relevant_rank": rank,
+            # Share of the answer's evidence sentences inside retrieved chunks.
+            "evidence_recall": (
+                None if unanswerable or not evidence_total
+                else round(evidence_found / evidence_total, 4)
+            ),
+            "evidence_total": None if unanswerable else evidence_total,
             # Contamination metric. hit_rate/MRR stop at the FIRST correct chunk,
             # so they cannot see wrong-book chunks filling the other k-1 slots.
             # This counts how much of the top-k came from an expected document.
@@ -176,6 +258,8 @@ def evaluate(
             "latency_s": round(latency, 3),
             "route": retrieval_result.get("route", retrieval_mode),
             "confidence": retrieval_result.get("confidence"),
+            # Hybrid only: which side ranked the first correct chunk.
+            "first_relevant_found_by": _found_by(chunks[rank - 1]) if rank else None,
         }
 
         if generate:
@@ -215,7 +299,8 @@ def evaluate(
                   f"(best_dist={row['best_distance']:.3f}, {latency:.3f}s)")
         else:
             print(f"{item['id']}: {'hit' if rank else 'miss'} (rank={rank}, "
-                  f"src_prec={row['source_precision']:.2f}, {latency:.3f}s)")
+                  f"src_prec={row['source_precision']:.2f}, "
+                  f"evidence={evidence_found}/{evidence_total}, {latency:.3f}s)")
 
     scored = [r for r in rows if r["category"] != "unanswerable"]
     unans = [r for r in rows if r["category"] == "unanswerable"]
@@ -228,7 +313,7 @@ def evaluate(
         "scored_questions": len(scored),
         "unanswerable_questions": len(unans),
         "retrieval_mode": retrieval_mode,
-        "top_k": top_k if retrieval_mode == "direct" else None,
+        "top_k": top_k if retrieval_mode in ("direct", "hybrid") else None,
         "average_selected_chunks": round(
             sum(r["selected_chunk_count"] for r in rows) / len(rows), 3
         ),
@@ -239,6 +324,21 @@ def evaluate(
         ) if scored else None,
         "average_retrieval_latency_s": round(total_latency / len(rows), 3),
     }
+
+    # Evidence recall: the chunk-level check. hit_rate asks "did any right
+    # page come back?"; this asks "how much of the answer came back?", which
+    # is what matters when an answer is spread over several passages.
+    with_evidence = [r for r in scored if r["evidence_recall"] is not None]
+    multi = [r for r in with_evidence if r["evidence_total"] > 1]
+    for label, sub in (("", with_evidence), ("_multi", multi)):
+        if label:
+            summary["multi_passage_questions"] = len(sub)
+        summary[f"mean_evidence_recall{label}"] = (
+            round(sum(r["evidence_recall"] for r in sub) / len(sub), 4) if sub else None
+        )
+        summary[f"all_evidence_hit_rate{label}"] = (
+            round(sum(r["evidence_recall"] == 1 for r in sub) / len(sub), 4) if sub else None
+        )
 
     routes = sorted({r["route"] for r in rows})
     for route in routes:
@@ -289,10 +389,11 @@ def main() -> None:
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument(
         "--retrieval-mode",
-        choices=("direct", "pipeline", "adaptive"),
+        choices=("direct", "hybrid", "pipeline", "adaptive"),
         default="direct",
         help=(
-            "Use direct vector retrieval for historical baselines or the adaptive "
+            "Use direct vector retrieval for historical baselines, hybrid for "
+            "BM25 + vector fused with RRF, or the adaptive "
             "planner/fusion/reranker pipeline used by the app."
         ),
     )
@@ -301,6 +402,12 @@ def main() -> None:
         action="store_true",
         help="Also generate answers and score citations, keywords and refusals.",
     )
+    parser.add_argument(
+        "--pace",
+        type=float,
+        default=0.0,
+        help="Seconds to wait between questions, to stay under per-minute API quotas.",
+    )
     args = parser.parse_args()
 
     report = evaluate(
@@ -308,6 +415,7 @@ def main() -> None:
         args.top_k,
         args.generate,
         retrieval_mode=args.retrieval_mode,
+        pace_s=args.pace,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", encoding="utf-8") as handle:

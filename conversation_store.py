@@ -14,6 +14,9 @@ from config import LEGACY_ADMIN_UID
 
 
 LOCAL_OWNER_ID = "local-user"
+# Owners written before Firebase sign-in: the single-user deployment and the
+# command-line tools. They are handed to LEGACY_ADMIN_UID when it is set.
+_PRE_AUTH_OWNER_IDS = ("single-user", LOCAL_OWNER_ID)
 
 
 def _now() -> str:
@@ -59,9 +62,12 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
     if "owner_id" not in conversation_columns:
         connection.execute("ALTER TABLE conversations ADD COLUMN owner_id TEXT")
     if LEGACY_ADMIN_UID:
+        # Only rows from before sign-in move; rows owned by a Firebase UID are
+        # never touched, so one user's chats cannot leak into another account.
         connection.execute(
-            "UPDATE conversations SET owner_id = ? WHERE owner_id IS NULL OR owner_id = ''",
-            (LEGACY_ADMIN_UID,),
+            "UPDATE conversations SET owner_id = ? "
+            "WHERE owner_id IS NULL OR owner_id = '' OR owner_id IN (?, ?)",
+            (LEGACY_ADMIN_UID, *_PRE_AUTH_OWNER_IDS),
         )
     connection.execute(
         """
@@ -157,7 +163,7 @@ def record_exchange(
 ) -> str:
     timestamp = _now()
     resolved_id = conversation_id or str(uuid4())
-    resolved_owner = owner_id or LEGACY_ADMIN_UID or LOCAL_OWNER_ID
+    resolved_owner = owner_id or LOCAL_OWNER_ID
     with _database(database_path) as connection:
         if conversation_id is None:
             connection.execute(

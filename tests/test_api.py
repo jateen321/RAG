@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from fastapi.testclient import TestClient
 
@@ -63,26 +63,38 @@ class DocumentUploadValidationTests(unittest.TestCase):
         self.assertEqual(response.text, "Mahabharata passage")
         self.assertTrue(response.headers["content-type"].startswith("text/plain"))
 
-    def test_guests_cannot_read_shared_sources_or_passages(self):
+    def test_guests_read_shared_sources_and_passages(self):
         api.app.dependency_overrides.clear()
         guest = TestClient(api.app)
+        passage = {"chunk_id": "doc_p0002_c003", "source": "book.pdf"}
 
-        document = guest.get("/documents/Mahabharata/maha09.txt")
-        passage = guest.get(
-            "/passages/doc_p0002_c003", params={"source": "book.pdf"}
+        with tempfile.TemporaryDirectory() as data_dir:
+            source = Path(data_dir) / "Mahabharata" / "maha09.txt"
+            source.parent.mkdir()
+            source.write_text("Mahabharata passage", encoding="utf-8")
+            with patch.object(api, "DATA_DIR", data_dir), patch.object(
+                api, "FIREBASE_PROJECT_ID", ""
+            ), patch("indexer.get_chunk", return_value=passage) as get_chunk:
+                document = guest.get("/documents/Mahabharata/maha09.txt")
+                cited = guest.get(
+                    "/passages/doc_p0002_c003", params={"source": "book.pdf"}
+                )
+
+        self.assertEqual(document.status_code, 200)
+        self.assertEqual(document.text, "Mahabharata passage")
+        self.assertEqual(cited.status_code, 200)
+        get_chunk.assert_called_once_with(
+            "doc_p0002_c003", "book.pdf", api.SHARED_CORPUS_OWNER_ID
         )
 
-        self.assertEqual(document.status_code, 401)
-        self.assertEqual(passage.status_code, 401)
-
-    def test_guest_health_is_liveness_only(self):
+    def test_guest_health_reports_the_shared_library(self):
         api.app.dependency_overrides.clear()
-        with patch("indexer.get_stats") as stats:
+        with patch("indexer.get_stats", return_value={"documents": []}) as stats:
             response = TestClient(api.app).get("/health")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "ok"})
-        stats.assert_not_called()
+        self.assertEqual(response.json(), {"status": "ok", "documents": []})
+        stats.assert_called_once_with(owner_id=api.SHARED_CORPUS_OWNER_ID)
 
     def test_document_route_accepts_legacy_data_prefix(self):
         with tempfile.TemporaryDirectory() as data_dir:
@@ -185,6 +197,7 @@ class DocumentUploadValidationTests(unittest.TestCase):
                     pages, filename, source_type,
                     file_path=shared_file,
                     owner_id=api.SHARED_CORPUS_OWNER_ID,
+                    on_progress=ANY,
                 )
 
     def test_existing_unindexed_pdf_is_indexed_without_overwrite(self):
@@ -211,6 +224,7 @@ class DocumentUploadValidationTests(unittest.TestCase):
             index_document.assert_called_once_with(
                 pages, "lesson.pdf", "pdf", file_path=existing.resolve(),
                 owner_id=api.SHARED_CORPUS_OWNER_ID,
+                on_progress=ANY,
             )
 
         self.assertEqual(response.status_code, 201)
@@ -261,6 +275,7 @@ class DocumentUploadValidationTests(unittest.TestCase):
                 pages, "psychology/lesson.pdf", "pdf",
                 file_path=shared_file,
                 owner_id=api.SHARED_CORPUS_OWNER_ID,
+                on_progress=ANY,
             )
 
     def test_upload_rejects_relative_path_traversal(self):
@@ -353,6 +368,10 @@ class ConversationHistoryTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         conversation_id = response.json()["conversation_id"]
+        timings = response.json()["timings"]
+        self.assertEqual(timings["total_s"], 1.25)
+        for step in ("history_s", "save_s", "request_total_s"):
+            self.assertIn(step, timings)
 
         history = self.client.get("/conversations")
         self.assertEqual(history.status_code, 200)

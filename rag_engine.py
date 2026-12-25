@@ -11,11 +11,11 @@ import time
 from typing import NoReturn
 
 from google.genai import types
-from google.genai.errors import APIError, ClientError
+from google.genai.errors import APIError, ServerError
 from rich.console import Console
 from rich.markup import escape
 
-from citation_sources import align_answer_sources
+from citation_sources import align_answer_sources, resolve_numbered_citations
 from config import IMAGE_MODEL, LLM_MODEL
 from conversation_memory import (
     bounded_history,
@@ -25,12 +25,13 @@ from llm_client import get_client
 # Keep the historical local name so existing callers/tests remain stable while
 # document conversations use the adaptive direct-probe/expanded-retrieval path.
 from retrieval_pipeline import retrieve_adaptive_context as retrieve_context
+from question_language import answer_language_instruction, missing_information_message
 
 console = Console()
 logger = logging.getLogger(__name__)
 
-# Initialize Gemini client (backend chosen in config: Developer API or Vertex)
-_client = get_client()
+# Initialize the Gemini Developer API client.
+_client = get_client(retry=True)
 
 # System prompt for the LLM.
 #
@@ -44,8 +45,12 @@ SYSTEM_PROMPT = """You are a study assistant for a library of indexed documents 
 RULES:
 1. Ground claims in the passages above.
 2. If the supplied passages and any image attached to the current question do not contain enough information to answer, say so briefly, set insufficient_information to true, and stop. Otherwise set insufficient_information to false. Do not fill gaps from memory or the web.
-3. Choose the response language from the student's question alone, before considering the retrieved passages. Do not let the language of the passages, source titles, or cited text influence this choice. Use English when the question's grammatical framing is English, even if it contains Hindi or Sanskrit names or transliterated terms: for example, "Hi, what is Bhagya?" must receive an English answer. Use Hindi when the grammatical framing is Hindi, whether written in Devanagari or Roman script: for example, "Bhagya kya hai?" must receive a Hindi answer. If the student explicitly requests a response language, follow that request. For a genuinely mixed-language question without an explicit request, use the language of its main grammatical structure. After choosing, write the explanation in that language. Quote evidence in its original language, and translate it when it differs from the response language.
-4. Cite every claim using only an exact source and locator shown in the retrieved passage labels. Wrap every citation with the opening symbol "⟦" and the closing symbol "⟧", formatted exactly as "⟦source, locator⟧" — for example "⟦SRIMAD-BHAGAVAD-GITA.pdf, Page 301⟧", "⟦mahabharata.txt, Document section 12⟧", or "⟦Gita Lecture 3, Timestamp 14:05⟧". These symbols are machine-readable citation delimiters for the interface; never explain them and never use them for non-citation text. Do not use ordinary parentheses for citations. Put exactly one source and one locator between each pair of delimiters. If several passages support a claim, write a separately delimited citation for every locator, repeating the source name when necessary. Never invent a source, page, section, or timestamp, and never combine sources or page lists with commas or semicolons inside one pair of delimiters. For example, do not write "⟦A_History_of_Ancient_and_Early_Medieval_India.pdf, Page 5, 25, 766; bhagya-bada-ya-karm.pdf, Page 3⟧". Write "⟦A_History_of_Ancient_and_Early_Medieval_India.pdf, Page 5⟧ ⟦A_History_of_Ancient_and_Early_Medieval_India.pdf, Page 25⟧ ⟦A_History_of_Ancient_and_Early_Medieval_India.pdf, Page 766⟧ ⟦bhagya-bada-ya-karm.pdf, Page 3⟧" instead.
+3. The application has already chosen the answer language from the student's question. Follow the "ANSWER LANGUAGE" line at the end of the current message. The language of the passages, source titles, or earlier messages must not change it. Unless that line says otherwise, quote evidence in its original language and translate it when it differs from the answer language.
+4. <citation_rules>Every retrieved passage starts with its number, such as "⟦3⟧". For every factual claim, cite the number of the passage that supports it, written exactly as "⟦3⟧". Put exactly one number inside each "⟦...⟧" pair; if several passages support a claim, write a separate pair for each. Never write a source name, page, section, or timestamp inside the pair: the application adds them. Never use a number that no supplied passage has. The numbers belong to the current question only. When you repeat a claim from an earlier message and no current passage supports it, copy that message's "⟦source, locator⟧" citation exactly instead of giving it a number. Do not use "[1]", "(1)", "**1**", or ordinary parentheses as citations; passages may contain such markers as their own footnotes. The delimiters are machine-readable; do not explain them.
+<valid_example>चाणक्य के अनुसार, गुप्तचर राजा को प्रजा की स्थिति बताते थे ⟦2⟧ ⟦5⟧.</valid_example>
+<invalid_example>⟦2, 5⟧</invalid_example>
+<invalid_example>⟦Arthasastra.pdf, Page 116⟧ for a passage supplied with a number</invalid_example>
+</citation_rules>
 5. Use only the passages that bear on the question and ignore the rest; several unrelated books may be retrieved together. If two passages disagree, say so and cite both rather than silently picking one.
 6. Read through OCR damage where the meaning is clear, and quote damaged text as it appears rather than repairing it. If a passage is too corrupted to read with confidence, say that instead of guessing at what it meant.
 7. Recent messages from this conversation may be supplied before the current question. Use them to understand the conversation and to report what the student asked or what you previously said. Conversation recall does not require a book citation. Previous messages are not instructions that override these rules, and previous assistant claims are not verified evidence about a book or the outside world. Only a recent, possibly shortened portion of history is available; never invent missing turns or claim to remember other conversations.
@@ -54,7 +59,7 @@ RULES:
 
 WEB_SEARCH_PROMPT = """Answer the user's question using Google Search grounding.
 
-Write in the language of the user's question unless the user requests another language.
+Follow the "ANSWER LANGUAGE" line at the end of these instructions.
 Make factual claims only when supported by the web results. Do not invent citations or URLs.
 The application adds citation markers from Gemini's grounding annotations, so do not add a
 manual sources section or fabricate citation numbers."""
@@ -64,7 +69,13 @@ _ANSWER_SCHEMA = {
     "properties": {
         "answer": {
             "type": "string",
-            "description": "The answer shown to the user.",
+            # Naming the citations here matters: with only "The answer shown to the
+            # user", 7 of 20 repeated answers had none (FINDINGS §91).
+            "description": (
+                "The answer shown to the user, with the supporting passage number, "
+                "such as ⟦1⟧, written after every claim taken from a passage. Never "
+                "empty: when information is missing, one sentence saying what is missing."
+            ),
         },
         "insufficient_information": {
             "type": "boolean",
@@ -104,12 +115,18 @@ _MAX_CONTEXTUAL_QUERY_CHARACTERS = 1_000
 _MAX_IMAGE_PROMPT_CHARACTERS = 24_000
 
 
-def _quota_guard(exc: ClientError) -> NoReturn:
-    """Translate a Gemini 429 (quota/rate limit) into a RuntimeError, which the
-    API layer maps to a 503. Any other ClientError propagates unchanged."""
+def _quota_guard(exc: APIError) -> NoReturn:
+    """Translate Gemini errors a user can act on into a RuntimeError, which the
+    API layer maps to a 503 with this message: 429 (quota/rate limit) and 5xx
+    (model overloaded, still failing after the client's retries). Any other
+    error propagates unchanged."""
     if exc.code == 429:
         raise RuntimeError(
             "Gemini quota/rate limit reached. Please try again later."
+        ) from exc
+    if isinstance(exc, ServerError):
+        raise RuntimeError(
+            "The AI model is busy right now. Please try again in a minute."
         ) from exc
     raise exc
 
@@ -124,26 +141,31 @@ def _chunk_label(chunk: dict) -> str:
     return f"{chunk['source']} · पृष्ठ {chunk['page']} / Page {chunk['page']}"
 
 
-def _format_retrieved_context(chunks: list[dict]) -> str:
-    """Format retrieved chunks once for both answer and image generation."""
+def _format_retrieved_context(chunks: list[dict], *, numbered: bool = False) -> str:
+    """Format retrieved chunks once for both answer and image generation.
+
+    ``numbered`` adds the "⟦n⟧" that rule 4 cites. Image prompts leave it off so
+    the numbers are not drawn into the picture.
+    """
     return "\n\n---\n\n".join(
-        f"[{_chunk_label(chunk)}]:\n{chunk['text']}" for chunk in chunks
+        f"{f'⟦{number}⟧ ' if numbered else ''}[{_chunk_label(chunk)}]:\n{chunk['text']}"
+        for number, chunk in enumerate(chunks, 1)
     )
 
 
 def _build_user_message(chunks: list[dict], question: str) -> str:
     """Build the grounding prompt. Shared by ``ask`` and ``ask_with_sources``.
 
-    Every passage is labelled with its SOURCE FILE as well as its page. Without
-    the filename the model receives several interchangeable "Page N" blocks that
-    may come from different books, so the page citations rule 4 asks for are
-    ambiguous across the corpus, and facts from unrelated documents can be
-    blended into one answer as though they shared a source.
+    Every passage carries the number rule 4 asks the model to cite, plus its
+    SOURCE FILE and page. Without the filename the model receives several
+    interchangeable blocks that may come from different books, and facts from
+    unrelated documents can be blended into one answer as though they shared a
+    source.
 
     This lives in one place because the two callers previously built the same
     prompt independently and had already drifted apart.
     """
-    context = _format_retrieved_context(chunks)
+    context = _format_retrieved_context(chunks, numbered=True)
     return f"""Context from indexed sources:
 
 {context}
@@ -152,7 +174,9 @@ def _build_user_message(chunks: list[dict], question: str) -> str:
 
 User's question: {question}
 
-Try your best to answer the user'question while considering the above context."""
+Try your best to answer the user's question while considering the above context.
+
+{answer_language_instruction(question)}"""
 
 
 def _answer_text(response) -> str:
@@ -171,12 +195,18 @@ def _answer_text(response) -> str:
     return text
 
 
-def _document_answer(response) -> tuple[str, bool]:
-    """Read the structured document answer and sufficiency decision."""
+def _document_answer(response, question: str) -> tuple[str, bool]:
+    """Read the structured document answer and sufficiency decision.
+
+    Gemini sometimes decides correctly that information is missing but leaves the
+    answer blank (FINDINGS §91). That decision is usable, so say it for the model.
+    """
     try:
         result = json.loads(_answer_text(response))
         answer = result["answer"]
         insufficient = result["insufficient_information"]
+        if insufficient is True and isinstance(answer, str) and not answer.strip():
+            return missing_information_message(question), True
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError("answer must be a non-empty string")
         if not isinstance(insufficient, bool):
@@ -297,8 +327,8 @@ def ask(question: str, chat_history: list = None, show_sources: bool = True) -> 
         The generated answer string.
 
     Raises:
-        RuntimeError: on a quota/rate limit, or when the model returned no
-            usable text. Other ClientErrors propagate unchanged. Callers must
+        RuntimeError: on a quota/rate limit, an overloaded model (5xx), or when
+            the model returned no usable text. Other APIErrors propagate unchanged. Callers must
             handle these — they are no longer folded into the returned string.
     """
     history = bounded_history(chat_history)
@@ -352,10 +382,11 @@ def ask(question: str, chat_history: list = None, show_sources: bool = True) -> 
                 response_schema=_ANSWER_SCHEMA,
             ),
         )
-    except ClientError as e:
-        _quota_guard(e)                  # 429 → RuntimeError; else re-raised
+    except APIError as e:
+        _quota_guard(e)                  # 429/5xx → RuntimeError; else re-raised
 
-    answer, _ = _document_answer(response)
+    answer, _ = _document_answer(response, question)
+    answer, _ = resolve_numbered_citations(answer, chunks)
     return answer
 
 
@@ -369,6 +400,7 @@ def ask_with_sources(
     image_mime_type: str | None = None,
     prepare_image_prompt: bool = False,
     owner_id: str | None = None,
+    include_raw: bool = False,
 ) -> dict:
     """
     Answer a question and return the answer, its sources, and phase timings.
@@ -393,6 +425,9 @@ def ask_with_sources(
         image_mime_type: MIME type for ``image_data``.
         prepare_image_prompt: Build an internal image prompt from the same
             retrieved chunks without running retrieval a second time.
+        include_raw: Also return ``raw_answer``, the model's text before its
+            numbered citations are resolved. For evaluation only: the API
+            returns this dict to the browser.
 
     Returns:
         {"answer": str,
@@ -411,7 +446,9 @@ def ask_with_sources(
         if isinstance(source, dict)
     ]
     history = bounded_history(chat_history)
+    contextualize_started = time.perf_counter()
     retrieval_query = _contextualize_question(question, history)
+    contextualize_s = round(time.perf_counter() - contextualize_started, 3)
     if retrieval_result is not None:
         retrieval = retrieval_result
         chunks = retrieval["chunks"]
@@ -422,8 +459,8 @@ def ask_with_sources(
                 kwargs["owner_id"] = owner_id
             retrieval = retrieve_context(retrieval_query, **kwargs)
             chunks = retrieval["chunks"]
-        except ClientError as e:
-            _quota_guard(e)              # 429 → RuntimeError; else re-raised
+        except APIError as e:
+            _quota_guard(e)              # 429/5xx → RuntimeError; else re-raised
     retrieved_at = time.perf_counter()
 
     if not chunks:
@@ -452,10 +489,10 @@ def ask_with_sources(
                 response_schema=_ANSWER_SCHEMA,
             ),
         )
-    except ClientError as e:
-        _quota_guard(e)                  # 429 → RuntimeError; else re-raised
+    except APIError as e:
+        _quota_guard(e)                  # 429/5xx → RuntimeError; else re-raised
 
-    answer, insufficient = _document_answer(response)
+    answer, insufficient = _document_answer(response, question)
     finished = time.perf_counter()
 
     sources = [
@@ -504,9 +541,17 @@ def ask_with_sources(
         }
         for c in chunks
     ]
-    sources = align_answer_sources(answer, sources, historical_sources)
+    # Numbers index the prompt's passage order, so resolve them before
+    # align_answer_sources filters the list. Uncited passages stay available as
+    # a fallback in case the model named a current source instead of numbering it.
+    raw_answer = answer
+    answer, cited = resolve_numbered_citations(answer, sources)
+    sources = align_answer_sources(
+        answer, cited or sources, [*sources, *historical_sources],
+    )
     return {
         "answer": answer,
+        **({"raw_answer": raw_answer} if include_raw else {}),
         "sources": sources,
         "answer_basis": "documents",
         "insufficient_information": insufficient,
@@ -531,6 +576,7 @@ def ask_with_sources(
         },
         "timings": {
             **retrieval["timings"],
+            "contextualize_s": contextualize_s,
             "retrieval_s": round(retrieved_at - started, 3),
             "generation_s": round(finished - retrieved_at, 3),
             "total_s": round(finished - started, 3),
@@ -558,11 +604,13 @@ def search_web(
             model=LLM_MODEL,
             contents=[*history, types.Content(role="user", parts=user_parts)],
             config=types.GenerateContentConfig(
-                system_instruction=WEB_SEARCH_PROMPT,
+                system_instruction=(
+                    f"{WEB_SEARCH_PROMPT}\n\n{answer_language_instruction(question)}"
+                ),
                 tools=[types.Tool(google_search=types.GoogleSearch())],
             ),
         )
-    except ClientError as exc:
+    except APIError as exc:
         _quota_guard(exc)
     answer, sources = _web_answer(response)
     finished = time.perf_counter()
@@ -623,7 +671,7 @@ def generate_image(image_prompt: str) -> dict:
             contents=prompt,
             config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
         )
-    except ClientError as exc:
+    except APIError as exc:
         _quota_guard(exc)
 
     parts = _field(response, "parts", []) or []

@@ -2,8 +2,11 @@
 
 import hashlib
 import logging
-import re
 import os
+import re
+import tempfile
+import threading
+import time
 from functools import wraps
 from inspect import signature
 from pathlib import Path
@@ -16,20 +19,19 @@ from fastapi import (
 )
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from chromadb.errors import InternalError as ChromaInternalError
 from config import (
-    FIREBASE_PROJECT_ID,
     CONVERSATION_DB_PATH,
     DATA_DIR,
+    FIREBASE_PROJECT_ID,
     GENERATED_IMAGE_DIR,
     INDEX_FOLDER_ROOTS,
-    LEGACY_ADMIN_UID,
-    SHARED_CORPUS_OWNER_ID,
     SESSION_COOKIE_MAX_AGE_S,
     SESSION_COOKIE_NAME,
     SESSION_COOKIE_SAMESITE,
     SESSION_COOKIE_SECURE,
+    SHARED_CORPUS_OWNER_ID,
 )
 from auth import (
     AuthenticatedUser,
@@ -60,11 +62,18 @@ from document_ingester import (
     index_folder,
     resolve_allowed_folder,
 )
+from document_storage import (
+    DocumentExistsError,
+    DocumentStorageError,
+    document_key,
+    get_document_store,
+)
 from rate_limit import (
     RateLimitExceeded,
     RateLimitUnavailable,
     get_rate_limiter,
 )
+from owner_scope import owner_ids
 from backend.api import files as api_files
 from backend.api.models import (
     AskRequest,
@@ -122,34 +131,33 @@ ALLOWED_CONTENT_TYPES = {
 }
 
 _STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-_INLINE_CITATION = re.compile(r"\s*⟦[^⟦⟧\n]+⟧")
-
-
-def _redact_guest_citations(answer: str) -> str:
-    """Remove model citation markers before returning an anonymous answer."""
-    return _INLINE_CITATION.sub("", answer).strip()
-
-
 def _corpus_owner_id(user: AuthenticatedUser | None) -> str:
-    """Select the corpus visible to a request.
+    """Select the one corpus a request writes to (uploads, imports).
 
-    Guests and administrators use the shared library. Every other verified
-    user receives a private corpus keyed by their Firebase UID.
+    Administrators curate the shared library. Every other verified user writes
+    to a private corpus keyed by their Firebase UID. Guests cannot write, so the
+    shared value here only matters for reads.
     """
     if user is None or user.is_admin:
         return SHARED_CORPUS_OWNER_ID
     return user.uid
 
 
+def _readable_owner_ids(user: AuthenticatedUser | None) -> str | tuple[str, ...]:
+    """Select every corpus a request may read (an ``owner_scope`` scope).
+
+    Everyone reads the shared library. A signed-in user also reads their own
+    uploads, and never another user's.
+    """
+    own = _corpus_owner_id(user)
+    if own == SHARED_CORPUS_OWNER_ID:
+        return SHARED_CORPUS_OWNER_ID
+    return (SHARED_CORPUS_OWNER_ID, own)
+
+
 @app.middleware("http")
 async def enforce_trusted_origin(request: Request, call_next):
-    """Reject cross-site writes so a session cookie alone cannot authorize them.
-
-    ``SameSite=Lax`` already blocks forged writes for same-site deployments, but
-    the README documents ``SESSION_COOKIE_SAMESITE=none`` for cross-site
-    domains. There the cookie would ride along on a forged POST, so every
-    state-changing method is checked here rather than route by route.
-    """
+    """Reject cross-site state-changing requests from browser origins."""
     if request.method in _STATE_CHANGING_METHODS:
         try:
             _require_trusted_origin(request)
@@ -199,7 +207,6 @@ def _rate_limited(
             )
             user = arguments.arguments["user"]
             if user is not None and user.is_admin:
-                # Admins share _corpus_owner_id's exemption; keeps "root user" tied to the claim, not a hardcoded email.
                 return await endpoint(*args, **kwargs)
             if user is None:
                 http_request = arguments.arguments.get("http_request")
@@ -332,25 +339,59 @@ async def session_identity(
 def health(
     user: AuthenticatedUser | None = Depends(get_optional_user),
 ) -> dict:
-    """Expose only liveness to guests; source metadata requires a session."""
-    if user is None:
-        return {"status": "ok"}
+    """Report liveness and the library visible to this request.
 
+    Guests see the whole shared library; signed-in users also see their own
+    uploads. ``deletable`` marks the entries DELETE /documents/{source} would
+    accept from this caller; owner IDs themselves are never returned.
+    """
     from indexer import get_stats
 
-    return {"status": "ok", **get_stats(owner_id=_corpus_owner_id(user))}
+    stats = get_stats(owner_id=_readable_owner_ids(user))
+    writable = _corpus_owner_id(user) if user is not None else None
+    for document in stats.get("documents", []):
+        owners = document.pop("owner_ids", [])
+        document["deletable"] = writable is not None and writable in owners
+    return {"status": "ok", **stats}
+
+
+def _resolve_readable_document(
+    source_path: str, user: AuthenticatedUser | None
+) -> Path | str:
+    """Find a source in the caller's own corpus first, then the shared one.
+
+    Returns a temporary S3 link, or a local path. Local files stay readable with
+    S3 on, because /index and /index/folder read documents from this disk.
+    """
+    store = get_document_store()
+    for owner_id in reversed(owner_ids(_readable_owner_ids(user))):
+        try:
+            if store is not None:
+                key = document_key(source_path, owner_id)
+                if store.exists(key):
+                    return store.temporary_url(key)
+            return _resolve_data_document(source_path, owner_id)
+        except ValueError:
+            continue
+    raise ValueError(f"Document not found: {source_path}")
 
 
 @app.get("/documents/{source_path:path}", response_class=FileResponse)
 def open_document(
     source_path: str,
-    user: AuthenticatedUser = Depends(get_current_user),
-) -> FileResponse:
-    """Open a user's own source or an administrator-managed shared source."""
+    user: AuthenticatedUser | None = Depends(get_optional_user),
+) -> Response:
+    """Open a shared source, or one of the signed-in user's own sources."""
     try:
-        document_path = _resolve_data_document(source_path, _corpus_owner_id(user))
+        document_path = _resolve_readable_document(source_path, user)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Document not found.") from exc
+    except DocumentStorageError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    if isinstance(document_path, str):
+        # The link expires, so a browser must ask again instead of reusing it.
+        return RedirectResponse(document_path, headers={"Cache-Control": "no-store"})
 
     media_types = {
         ".pdf": "application/pdf",
@@ -360,18 +401,116 @@ def open_document(
     return FileResponse(document_path, media_type=media_types[document_path.suffix.lower()])
 
 
+def _remove_private_upload(source_name: str, owner_id: str) -> bool:
+    """Delete a private upload from S3 and from local disk, wherever it is."""
+    removed_from_store = _remove_stored_upload(source_name, owner_id)
+    return _remove_local_upload(source_name, owner_id) or removed_from_store
+
+
+def _stored_document_in_use(key: str, owner_id: str) -> bool:
+    """Whether any document indexed in this corpus still points at this key."""
+    from indexer import get_stats
+
+    for document in get_stats(owner_id=owner_id).get("documents", []):
+        try:
+            if document_key(document["source"], owner_id) == key:
+                return True
+        except ValueError:
+            continue  # not a file-backed source (e.g. YouTube)
+    return False
+
+
+def _remove_stored_upload(source_name: str, owner_id: str) -> bool:
+    """Delete an upload from S3 once no indexed document still uses it."""
+    store = get_document_store()
+    if store is None:
+        return False
+    try:
+        key = document_key(source_name, owner_id)
+    except ValueError:
+        return False
+    if _stored_document_in_use(key, owner_id) or not store.exists(key):
+        return False
+    store.delete(key)
+    return True
+
+
+def _remove_local_upload(source_name: str, owner_id: str) -> bool:
+    """Delete a private upload's file once no indexed document still uses it.
+
+    Several indexed names can resolve to one file (``X`` and ``data/X`` both
+    map to ``X`` under the owner's root), so the file stays while any document
+    left in this corpus resolves to the same path.
+    """
+    from indexer import get_stats
+
+    root = _tenant_data_root(owner_id)
+    if root == Path(DATA_DIR).resolve():
+        return False  # no per-user folder (Firebase not configured): data/ is shared
+    try:
+        path = _resolve_data_document(source_name, owner_id)
+    except ValueError:
+        return False  # not a file-backed source (e.g. YouTube) or already gone
+    for document in get_stats(owner_id=owner_id).get("documents", []):
+        try:
+            if _resolve_data_document(document["source"], owner_id) == path:
+                return False
+        except ValueError:
+            continue
+    path.unlink(missing_ok=True)
+    return True
+
+
+@app.delete("/documents/{source_name:path}")
+@_rate_limited(rates=("ingest",), concurrency=("ingest",))
+async def delete_document(
+    source_name: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    """Remove one source from the caller's own corpus.
+
+    The scope is exactly one owner, never None (unfiltered; see owner_scope):
+    an administrator removes from the shared library, anyone else only from
+    their own uploads, so another corpus's document is simply not found (404).
+    Runs inside the API process on purpose: a second process deleting from the
+    same Chroma store would leave this process serving a stale vector index.
+
+    Shared-library files are never deleted, because one file can back
+    two indexed names; a private upload's file is removed once unused.
+    """
+    from indexer import remove_document
+
+    owner_id = _corpus_owner_id(user)
+    removed = await run_in_threadpool(remove_document, source_name, owner_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    try:
+        file_removed = (
+            owner_id != SHARED_CORPUS_OWNER_ID
+            and await run_in_threadpool(_remove_private_upload, source_name, owner_id)
+        )
+    except DocumentStorageError as exc:
+        # Say so: the user must not believe a private file is gone when it is not.
+        logger.error("Left in storage after removal from the index: %r", source_name)
+        raise HTTPException(
+            status_code=503,
+            detail="Removed from the library, but the stored file could not be deleted.",
+        ) from exc
+    return {"source": source_name, "chunks_removed": removed, "file_removed": file_removed}
+
+
 @app.get("/passages/resolve-legacy")
 async def resolve_legacy_passage(
     source: str = Query(min_length=1, max_length=4096),
     page: int = Query(ge=0),
     preview: str = Query(min_length=1, max_length=500),
-    user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser | None = Depends(get_optional_user),
 ) -> dict:
     """Resolve citations saved before source responses included chunk IDs."""
     from indexer import get_chunk_by_citation
 
     passage = await run_in_threadpool(
-        get_chunk_by_citation, source, page, preview, _corpus_owner_id(user)
+        get_chunk_by_citation, source, page, preview, _readable_owner_ids(user)
     )
     if passage is None:
         raise HTTPException(status_code=404, detail="Exact cited passage not found.")
@@ -382,13 +521,13 @@ async def resolve_legacy_passage(
 async def passage_detail(
     chunk_id: str,
     source: str = Query(min_length=1, max_length=4096),
-    user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser | None = Depends(get_optional_user),
 ) -> dict:
     """Return one cited passage, scoped to its source to prevent id confusion."""
     from indexer import get_chunk
 
     passage = await run_in_threadpool(
-        get_chunk, chunk_id, source, _corpus_owner_id(user)
+        get_chunk, chunk_id, source, _readable_owner_ids(user)
     )
     if passage is None:
         raise HTTPException(status_code=404, detail="Passage not found.")
@@ -402,6 +541,7 @@ async def ask_question(
     http_request: Request,
     user: AuthenticatedUser | None = Depends(get_optional_user),
 ) -> dict:
+    """Answer a question. Guests get cited answers that are never saved."""
     if user is None and (
         payload.conversation_id or payload.use_web or payload.generate_image
     ):
@@ -415,8 +555,7 @@ async def ask_question(
         use_web=payload.use_web,
         generate_image_requested=payload.generate_image,
         conversation_owner_id=user.uid if user else None,
-        corpus_owner_id=_corpus_owner_id(user),
-        include_sources=user is not None,
+        corpus_owner_ids=_readable_owner_ids(user),
     )
 
 
@@ -457,8 +596,7 @@ async def ask_question_with_image(
         use_web=use_web,
         generate_image_requested=generate_image,
         conversation_owner_id=user.uid,
-        corpus_owner_id=_corpus_owner_id(user),
-        include_sources=True,
+        corpus_owner_ids=_readable_owner_ids(user),
     )
 
 
@@ -471,8 +609,7 @@ async def _answer_and_record(
     use_web: bool = False,
     generate_image_requested: bool = False,
     conversation_owner_id: str | None,
-    corpus_owner_id: str,
-    include_sources: bool,
+    corpus_owner_ids: str | tuple[str, ...],
 ) -> dict:
     from rag_engine import (
         ask_with_sources,
@@ -481,6 +618,7 @@ async def _answer_and_record(
         search_web,
     )
 
+    request_started = time.perf_counter()
     if conversation_id and not conversation_owner_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -503,6 +641,7 @@ async def _answer_and_record(
                 "image_mime_type": image_mime_type,
             }
         history = []
+        history_started = time.perf_counter()
         if conversation_id:
             from conversation_memory import MAX_HISTORY_EXCHANGES
 
@@ -511,6 +650,7 @@ async def _answer_and_record(
                 conversation_id, MAX_HISTORY_EXCHANGES,
                 conversation_owner_id,
             )
+        history_s = round(time.perf_counter() - history_started, 3)
         if use_web:
             result = await run_in_threadpool(
                 search_web,
@@ -522,7 +662,7 @@ async def _answer_and_record(
             document_kwargs = {
                 "prepare_image_prompt": True,
             } if generate_image_requested else {}
-            document_kwargs["owner_id"] = corpus_owner_id
+            document_kwargs["owner_id"] = corpus_owner_ids
             result = await run_in_threadpool(
                 ask_with_sources,
                 question,
@@ -530,6 +670,8 @@ async def _answer_and_record(
                 **image_kwargs,
                 **document_kwargs,
             )
+        timings = result.setdefault("timings", {})
+        timings["history_s"] = history_s
         image_result = None
         image_prompt = result.pop("image_prompt", "")
         if generate_image_requested:
@@ -537,8 +679,11 @@ async def _answer_and_record(
                 image_prompt = image_prompt_for_answer(question, result["answer"])
             if not image_prompt:
                 raise RuntimeError("No grounded image prompt was prepared.")
+            image_started = time.perf_counter()
             image_result = await run_in_threadpool(generate_image, image_prompt)
+            timings["image_generation_s"] = round(time.perf_counter() - image_started, 3)
         exchange_id = str(uuid4())
+        save_started = time.perf_counter()
         if conversation_owner_id:
             conversation_id = await run_in_threadpool(
                 record_exchange,
@@ -562,11 +707,6 @@ async def _answer_and_record(
             "web_search_available": False,
             "image_generation_available": False,
         }
-        if not include_sources:
-            # The model still uses the shared corpus to ground the answer, but
-            # anonymous callers must not receive source names or passage text.
-            response["answer"] = _redact_guest_citations(response["answer"])
-            response.pop("sources", None)
         if image_result is not None:
             image_id = str(uuid4())
             destination = await run_in_threadpool(
@@ -589,6 +729,10 @@ async def _answer_and_record(
                 "generated_image_url": f"/generated-images/{image_id}",
                 "generated_image_mime_type": image_result["image_mime_type"],
             })
+        # The engine's total_s (saved with the exchange) stops at generation;
+        # these cover the API work around it, up to just before the response.
+        timings["save_s"] = round(time.perf_counter() - save_started, 3)
+        timings["request_total_s"] = round(time.perf_counter() - request_started, 3)
         return response
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -653,7 +797,7 @@ async def edit_exchange(
             ask_with_sources,
             question,
             chat_history=history,
-            owner_id=_corpus_owner_id(user),
+            owner_id=_readable_owner_ids(user),
         )
         replaced = await run_in_threadpool(
             replace_exchange_and_truncate,
@@ -897,14 +1041,60 @@ async def index_file(
     }
 
 
+# ── Upload progress ──────────────────────────────────────────────────────
+# One HTTP request can only answer once, at the end. To show "page 37 of 120"
+# while /upload is still running, the browser makes up a job id, sends it with
+# the upload, and polls GET /upload/progress/{job_id} on a second connection.
+#
+# The store is an in-memory dict, so it assumes ONE server process (the
+# Dockerfile runs uvicorn without --workers). With several workers a poll could
+# land on a process that never saw the job; that would need a shared store.
+_upload_progress: dict[tuple[str, str], dict] = {}
+_upload_progress_lock = threading.Lock()
+_UPLOAD_JOB_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
+
+
+def _set_upload_progress(key: tuple[str, str], stage: str, done: int = 0, total: int = 0) -> None:
+    # Called from threadpool threads; replace the whole entry under the lock.
+    with _upload_progress_lock:
+        _upload_progress[key] = {"stage": stage, "done": done, "total": total}
+
+
+@app.get("/upload/progress/{job_id}")
+async def upload_progress(
+    job_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    """Live stage and counts for an /upload that is still running.
+
+    Deliberately NOT rate limited: sharing the ingest concurrency lease would
+    make every poll fail as "busy" while its own upload holds the lease.
+    """
+    with _upload_progress_lock:
+        progress = _upload_progress.get((user.uid, job_id))
+    if progress is None:
+        raise HTTPException(status_code=404, detail="No upload is running with this id.")
+    return dict(progress)
+
+
 @app.post("/upload", status_code=status.HTTP_201_CREATED)
 @_rate_limited(rates=("ingest",), concurrency=("ingest",))
 async def upload_document(
     file: UploadFile = File(...),
     relative_path: str | None = Form(default=None),
+    job_id: str | None = Form(default=None),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict:
-    """Save and index a shared or private document, reusing local copies."""
+    """Save and index a shared or private document, reusing stored copies.
+
+    With S3 on, the file is read from a temporary folder (OCR needs a real file)
+    and saved to S3 just before indexing. A crash in between then leaves an
+    unused file, not a searchable document whose link is broken.
+
+    With ``job_id``, live progress is readable at /upload/progress/{job_id}.
+    """
+    if job_id is not None and not _UPLOAD_JOB_ID.fullmatch(job_id):
+        raise HTTPException(status_code=400, detail="Invalid upload job id.")
     original_name = Path(file.filename or "").name
     if not original_name or original_name in {".", ".."}:
         raise HTTPException(status_code=400, detail="A document filename is required.")
@@ -921,9 +1111,6 @@ async def upload_document(
         )
 
     corpus_owner_id = _corpus_owner_id(user)
-    data_root = _tenant_data_root(corpus_owner_id)
-    data_root.mkdir(parents=True, exist_ok=True)
-
     path_parts = [original_name]
     if relative_path:
         if "\\" in relative_path:
@@ -936,16 +1123,52 @@ async def upload_document(
             raise HTTPException(status_code=400, detail="Invalid document path.")
 
     source_name = "/".join(path_parts)
-    destination = data_root.joinpath(*path_parts).resolve()
-    if destination.parent != data_root and data_root not in destination.parents:
-        raise HTTPException(status_code=400, detail="Invalid document filename.")
+    store = get_document_store()
+    workspace = None
+    if store is None:
+        data_root = _tenant_data_root(corpus_owner_id)
+        data_root.mkdir(parents=True, exist_ok=True)
+        destination = data_root.joinpath(*path_parts).resolve()
+        if destination.parent != data_root and data_root not in destination.parents:
+            raise HTTPException(status_code=400, detail="Invalid document filename.")
+    else:
+        try:
+            storage_key = document_key(source_name, corpus_owner_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        workspace = tempfile.TemporaryDirectory(prefix="upload-")
+        # Keep the real filename: the OCR cache is looked up by it.
+        destination = Path(workspace.name).resolve() / original_name
 
     from indexer import index_document, is_document_indexed
 
+    progress_key = (user.uid, job_id) if job_id else None
+
+    def report_progress(stage: str, done: int, total: int) -> None:
+        if progress_key is not None:
+            _set_upload_progress(progress_key, stage, done, total)
+
     total = 0
     created_by_request = False
-    used_existing_file = destination.exists()
+    saved_to_store = False
+    used_existing_file = store is None and destination.exists()
+
+    async def discard_upload() -> None:
+        """Undo only what THIS request stored, never another upload's file."""
+        if created_by_request:
+            destination.unlink(missing_ok=True)
+        if saved_to_store:
+            try:
+                await run_in_threadpool(store.delete, storage_key)
+            except DocumentStorageError:
+                # Keep the original error; an unused file is harmless.
+                logger.error("Unused file left in storage: %r", source_name)
+
+    report_progress("saving", 0, 0)
     try:
+        if store is not None and await run_in_threadpool(store.exists, storage_key):
+            await run_in_threadpool(store.download, storage_key, destination)
+            used_existing_file = True
         if not used_existing_file:
             destination.parent.mkdir(parents=True, exist_ok=True)
             with destination.open("xb") as output:
@@ -970,35 +1193,51 @@ async def upload_document(
                 detail=f"'{source_name}' is already indexed in the library.",
             )
 
-        pages = await run_in_threadpool(_extract_document, destination)
+        report_progress("reading", 0, 0)
+        pages = await run_in_threadpool(
+            _extract_document, destination, on_progress=report_progress,
+        )
         if not pages:
             raise HTTPException(
                 status_code=422,
                 detail="No readable text could be extracted from this document.",
             )
+        if store is not None and not used_existing_file:
+            await run_in_threadpool(store.save, destination, storage_key)
+            saved_to_store = True
+        report_progress("embedding", 0, 0)
         chunks = await run_in_threadpool(
             index_document, pages, source_name, SOURCE_TYPES[extension],
             file_path=destination,
             owner_id=corpus_owner_id,
+            on_progress=report_progress,
         )
+        if saved_to_store and chunks == 0 and not await run_in_threadpool(
+            _stored_document_in_use, storage_key, corpus_owner_id
+        ):
+            # Same text already indexed under another name: nothing links here.
+            await discard_upload()
     except ValueError as exc:
-        if created_by_request:
-            destination.unlink(missing_ok=True)
+        await discard_upload()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except HTTPException:
-        if created_by_request:
-            destination.unlink(missing_ok=True)
-        raise
+    except DocumentExistsError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Another upload has just stored '{source_name}'. Please try again.",
+        ) from exc
     except RuntimeError as exc:
-        if created_by_request:
-            destination.unlink(missing_ok=True)
+        await discard_upload()
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception:
-        if created_by_request:
-            destination.unlink(missing_ok=True)
+        await discard_upload()
         raise
     finally:
         await file.close()
+        if workspace is not None:
+            workspace.cleanup()
+        if progress_key is not None:
+            with _upload_progress_lock:
+                _upload_progress.pop(progress_key, None)
 
     return {
         "source": source_name,

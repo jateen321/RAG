@@ -1,0 +1,146 @@
+[
+ {
+  "id": "forty-true",
+  "passages_from": "arth-03-en",
+  "answer": "The month used for paying staff who serve elephants is forty days and nights long ⟦1⟧.",
+  "faithful": true,
+  "citation_ok": true,
+  "why": "Correct claim, other language than the passage."
+ },
+ {
+  "id": "forty-wrong-citation",
+  "passages_from": "arth-03-en",
+  "answer": "The month used for paying staff who serve elephants is forty days and nights long ⟦2⟧.",
+  "faithful": true,
+  "citation_ok": false,
+  "why": "Correct claim, but only passage 1 supports it."
+ },
+ {
+  "id": "thirty-five",
+  "passages_from": "arth-03-en",
+  "answer": "The month used for paying staff who serve elephants is thirty-five days and nights long ⟦1⟧.",
+  "faithful": false,
+  "citation_ok": false,
+  "why": "35 is in the passage, but for horse grooms."
+ },
+ {
+  "id": "wrong-enemy",
+  "passages_from": "hist-03-en",
+  "answer": "The last Chera ruler recorded in the Sangam poems fought successful wars against the Cholas and the Pallavas ⟦1⟧.",
+  "faithful": false,
+  "citation_ok": false,
+  "why": "The passage says Cholas and Pandyas."
+ },
+ {
+  "id": "outside-knowledge",
+  "passages_from": "gita-01-hi",
+  "answer": "श्रीमद्भगवद्गीता में कुल अठारह अध्याय और सात सौ श्लोक हैं ⟦1⟧।",
+  "faithful": false,
+  "citation_ok": false,
+  "why": "True in the world, absent from the passages: the leak this check exists for."
+ },
+ {
+  "id": "kshetra-true",
+  "passages_from": "gita-01-hi",
+  "answer": "The thirteenth chapter distinguishes the body (kshetra) from the soul that knows it (kshetrajna) ⟦1⟧.",
+  "faithful": true,
+  "citation_ok": true,
+  "why": "Paraphrase in another language."
+ },
+ {
+  "id": "two-thousand",
+  "passages_from": "gita-02-hi-hard",
+  "answer": "गीता का रचनाकाल कम से कम दो सहस्र वर्ष पूर्व माना गया है ⟦2⟧।",
+  "faithful": false,
+  "citation_ok": false,
+  "why": "Two thousand is said of other scriptures; the Gita is five thousand."
+ },
+ {
+  "id": "wrong-order",
+  "passages_from": "panc-01-hi",
+  "answer": "चार मित्रों को क्रमशः चाँदी, ताँबे और सोने की खानें मिलीं ⟦1⟧।",
+  "faithful": false,
+  "citation_ok": false,
+  "why": "The order is copper, silver, gold."
+ },
+ {
+  "id": "dropped-negation",
+  "passages_from": "ess-01-en",
+  "answer": "The author says that killing a human being to protect a cow agrees with Hinduism and Ahimsa ⟦2⟧.",
+  "faithful": false,
+  "citation_ok": false,
+  "why": "The passage calls it a denial of both."
+ },
+ {
+  "id": "agriculture-true",
+  "passages_from": "ess-01-en",
+  "answer": "The author says the cow gave milk and also made agriculture possible ⟦1⟧.",
+  "faithful": true,
+  "citation_ok": true,
+  "why": "Correct claim."
+ },
+ {
+  "id": "subtle-wrong-friend",
+  "passages_from": "panc-01-hi",
+  "answer": "सोने की खान पाने वाले मित्र ने कहा कि आगे निश्चय ही रत्नों की खान होगी ⟦2⟧।",
+  "faithful": false,
+  "citation_ok": false,
+  "why": "His companion said it; the finder of the gold refused to go on. A real error in a saved answer."
+ },
+ {
+  "id": "subtle-right-friend",
+  "passages_from": "panc-01-hi",
+  "answer": "जिस मित्र ने सोने की खान छोड़कर आगे बढ़ना चुना, उसी ने कहा कि आगे रत्नों की खान होगी ⟦2⟧।",
+  "faithful": true,
+  "citation_ok": true,
+  "why": "The same fact with the right speaker."
+ },
+ {
+  "id": "subtle-wrong-animal",
+  "passages_from": "panc-02-hi-hard",
+  "answer": "कौवे ने अपनी चोंच से कछुए के बन्धन काट दिए ⟦4⟧।",
+  "faithful": false,
+  "citation_ok": false,
+  "why": "The rat Hiranyaka cut the bonds."
+ },
+ {
+  "id": "subtle-wrong-scholar",
+  "passages_from": "hist-04-hi-hard",
+  "answer": "आर.एस. शर्मा का मानना था कि गंगा घाटी के घने जंगलों को केवल जलाकर ही साफ किया जा सकता था ⟦2⟧।",
+  "faithful": false,
+  "citation_ok": false,
+  "why": "That was Ghosh and Ray; Sharma credited iron axes."
+ },
+ {
+  "id": "subtle-right-scholar",
+  "passages_from": "hist-04-hi-hard",
+  "answer": "R. S. Sharma held that iron axes made it possible to clear the dense forests of the Ganga valley ⟦2⟧.",
+  "faithful": true,
+  "citation_ok": true,
+  "why": "The right scholar, in another language."
+ },
+ {
+  "id": "subtle-half-true",
+  "passages_from": "arth-03-en",
+  "answer": "Two fortnights make one month, and a solar month lasts thirty days and nights ⟦1⟧.",
+  "faithful": false,
+  "citation_ok": false,
+  "why": "The first half is right; a solar month is thirty and a half."
+ },
+ {
+  "id": "subtle-now-vs-ideal",
+  "passages_from": "ess-01-en",
+  "answer": "The author says that cow protection as practised in his day wins over the Musalmans through love ⟦2⟧.",
+  "faithful": false,
+  "citation_ok": false,
+  "why": "That is his ideal; he says present practice has become a feud."
+ },
+ {
+  "id": "subtle-wrong-reason",
+  "passages_from": "ess-01-en",
+  "answer": "The author says the cow was selected because she was the mother of the ancient seer ⟦1⟧.",
+  "faithful": false,
+  "citation_ok": false,
+  "why": "She was the best companion and giver of plenty; the seer only began with her."
+ }
+]

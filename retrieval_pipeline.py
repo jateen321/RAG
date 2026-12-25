@@ -7,7 +7,7 @@ import time
 from collections import Counter
 
 from google.genai import types
-from google.genai.errors import ClientError
+from google.genai.errors import APIError
 
 from config import (
     LLM_MODEL,
@@ -15,6 +15,8 @@ from config import (
     ADAPTIVE_MIN_MARGIN,
     ADAPTIVE_MIN_SOURCE_CONCENTRATION,
     ADAPTIVE_ROUTER_ENABLED,
+    HYBRID_BM25_WEIGHT,
+    HYBRID_CANDIDATE_K,
     MAX_CONTEXT_CHUNKS,
     MIN_CONTEXT_CHUNKS,
     NEAR_DUPLICATE_OVERLAP,
@@ -28,10 +30,10 @@ from config import (
     TOP_K,
 )
 from llm_client import get_client
-from retriever import retrieve, retrieve_many
+from retriever import retrieve, retrieve_candidates, retrieve_many
 
 logger = logging.getLogger(__name__)
-_client = get_client()
+_client = get_client(retry=True)
 
 QUERY_PLANNER_PROMPT = """You plan searches for a multilingual document RAG system.
 
@@ -148,7 +150,9 @@ def generate_queries(question: str, catalog: list[dict]) -> list[str]:
         return _unique_queries(
             question, rewrites, maximum=QUERY_REWRITE_MAX_QUERIES
         )
-    except (ClientError, json.JSONDecodeError, TypeError, ValueError) as exc:
+    # APIError covers both 4xx and 5xx: an overloaded model (503) must not fail
+    # the question when the original query alone can still be searched.
+    except (APIError, json.JSONDecodeError, TypeError, ValueError) as exc:
         logger.warning("Query rewriting failed; using original query: %s", exc)
         return [question]
 
@@ -163,21 +167,29 @@ def _candidate_key(chunk: dict) -> str:
     )
 
 
-def reciprocal_rank_fusion(result_lists: list[list[dict]]) -> list[dict]:
-    """Combine rankings and return each physical chunk exactly once."""
+def reciprocal_rank_fusion(
+    result_lists: list[list[dict]], weights: list[float] | None = None,
+) -> list[dict]:
+    """Combine rankings and return each physical chunk exactly once.
+
+    A chunk at rank r in a list earns weight / (RRF_RANK_CONSTANT + r) from
+    that list. weights=None weighs every list 1.0, the original behavior.
+    """
+    if weights is None:
+        weights = [1.0] * len(result_lists)
     candidates: dict[str, dict] = {}
     scores: dict[str, float] = {}
     best_ranks: dict[str, int] = {}
     query_hits: dict[str, int] = {}
 
-    for results in result_lists:
+    for results, weight in zip(result_lists, weights, strict=True):
         seen_in_query: set[str] = set()
         for rank, chunk in enumerate(results, start=1):
             key = _candidate_key(chunk)
             if key in seen_in_query:
                 continue
             seen_in_query.add(key)
-            scores[key] = scores.get(key, 0.0) + 1.0 / (RRF_RANK_CONSTANT + rank)
+            scores[key] = scores.get(key, 0.0) + weight / (RRF_RANK_CONSTANT + rank)
             best_ranks[key] = min(best_ranks.get(key, rank), rank)
             query_hits[key] = query_hits.get(key, 0) + 1
             if key not in candidates:
@@ -198,6 +210,38 @@ def reciprocal_rank_fusion(result_lists: list[list[dict]]) -> list[dict]:
         item["query_hits"] = query_hits[key]
         fused.append(item)
     return fused
+
+
+def retrieve_hybrid(
+    question: str,
+    top_k: int = None,
+    owner_id: str | None = None,
+    candidate_k: int = None,
+    bm25_weight: float = None,
+) -> list[dict]:
+    """Fuse vector and BM25 keyword rankings with weighted RRF; keep top_k.
+
+    Each side contributes candidate_k results, deeper than top_k, so a chunk
+    ranked, say, 12th by vectors but 1st by BM25 can still reach the top.
+    Every returned chunk carries vector_rank and bm25_rank (None when that
+    side did not return it), so an evaluation can see which side found it.
+    Results are in fused order, not distance order.
+    """
+    top_k = top_k or TOP_K
+    candidate_k = max(top_k, candidate_k or HYBRID_CANDIDATE_K)
+    weight = HYBRID_BM25_WEIGHT if bm25_weight is None else bm25_weight
+    vector_chunks, bm25_chunks = retrieve_candidates(
+        question, candidate_k, owner_id=owner_id,
+    )
+    fused = reciprocal_rank_fusion([vector_chunks, bm25_chunks], weights=[1.0, weight])
+    vector_ranks = {_candidate_key(c): r for r, c in enumerate(vector_chunks, start=1)}
+    bm25_ranks = {_candidate_key(c): r for r, c in enumerate(bm25_chunks, start=1)}
+    selected = fused[:top_k]
+    for chunk in selected:
+        key = _candidate_key(chunk)
+        chunk["vector_rank"] = vector_ranks.get(key)
+        chunk["bm25_rank"] = bm25_ranks.get(key)
+    return selected
 
 
 def _word_shingles(text: str, size: int = 3) -> set[tuple[str, ...]]:
@@ -296,7 +340,7 @@ def rerank_candidates(
                 f"Reranker selected {len(ordered)} valid candidates; minimum is {minimum}."
             )
         return ordered[:maximum]
-    except (ClientError, json.JSONDecodeError, TypeError, ValueError) as exc:
+    except (APIError, json.JSONDecodeError, TypeError, ValueError) as exc:
         logger.warning("Gemini reranking failed; using RRF order: %s", exc)
         return candidates[:minimum]
 
@@ -361,7 +405,10 @@ def retrieve_adaptive_context(
 
     started = time.perf_counter()
     direct_top_k = top_k or TOP_K
-    direct_chunks = retrieve(question, top_k=direct_top_k, owner_id=owner_id)
+    direct_timings: dict = {}
+    direct_chunks = retrieve(
+        question, top_k=direct_top_k, owner_id=owner_id, timings=direct_timings,
+    )
     confidence = direct_confidence(direct_chunks)
     direct_finished = time.perf_counter()
     if confidence["confident"]:
@@ -377,6 +424,7 @@ def retrieve_adaptive_context(
             "route": "direct",
             "confidence": confidence,
             "timings": {
+                **direct_timings,
                 "query_planning_s": 0.0,
                 "vector_retrieval_s": round(direct_finished - started, 3),
                 "reranking_s": 0.0,
@@ -406,7 +454,8 @@ def retrieve_context(
     retrieve_kwargs = {"top_k": QUERY_RETRIEVAL_TOP_K}
     if owner_id is not None:
         retrieve_kwargs["owner_id"] = owner_id
-    result_lists = retrieve_many(queries, **retrieve_kwargs)
+    search_timings: dict = {}
+    result_lists = retrieve_many(queries, **retrieve_kwargs, timings=search_timings)
     retrieved_at = time.perf_counter()
     raw_candidate_count = sum(len(results) for results in result_lists)
     fused = reciprocal_rank_fusion(result_lists)
@@ -431,6 +480,7 @@ def retrieve_context(
         "context_character_count": sum(len(chunk.get("text", "")) for chunk in chunks),
         "adaptive": adaptive,
         "timings": {
+            **search_timings,
             "query_planning_s": round(planned_at - started, 3),
             "vector_retrieval_s": round(retrieved_at - planned_at, 3),
             "reranking_s": round(finished - retrieved_at, 3),

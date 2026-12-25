@@ -24,11 +24,11 @@ from config import (
 )
 from embedding_client import get_embedding_client
 from chroma_lock import LockedCollection, chroma_db_lock, validate_chroma_store
+from owner_scope import OwnerScope, owner_allowed, owner_where
 
 console = Console()
 
-# Embeddings have their own client so Vertex regional routing cannot affect
-# answer generation.
+# Share the Gemini Developer API client for document embeddings.
 _client = get_embedding_client()
 _document_index_lock = threading.RLock()
 OWNER_MIGRATION_BATCH_SIZE = 5000
@@ -74,6 +74,15 @@ def _clean_text(text: str) -> str:
     """
     text = unicodedata.normalize("NFC", text)
     return text.translate(_ZERO_WIDTH)
+
+
+def _invalidate_bm25() -> None:
+    """Tell this process's BM25 cache that Chroma changed.
+
+    Function-local import: bm25_index imports _clean_text from this module.
+    """
+    import bm25_index
+    bm25_index.invalidate()
 
 
 def _split_units(text: str) -> list[str]:
@@ -280,7 +289,12 @@ def _quota_info(exc: Exception) -> dict:
     tokens-per-minute limit (where batch size changes nothing at all), and it
     also distinguishes a per-minute window from a per-day one.
     """
-    info = {"metric": None, "retry_after": None, "raw": None}
+    # ``text`` collects every human-readable string that can say WHICH window
+    # was hit: the error message, each violation's description, its quotaId.
+    # The metric name alone cannot: the free tier uses one name,
+    # ``embed_content_free_tier_requests``, for its per-minute AND per-day caps,
+    # and only the wording ("... per day limit exceeded ...") tells them apart.
+    info = {"metric": None, "retry_after": None, "raw": None, "text": [str(exc)]}
     details = getattr(exc, "details", None)
     if not isinstance(details, dict):
         return info
@@ -288,6 +302,8 @@ def _quota_info(exc: Exception) -> dict:
     error = details.get("error", details)
     if not isinstance(error, dict):
         return info
+    if error.get("message"):
+        info["text"].append(str(error["message"]))
     for item in error.get("details") or []:
         if not isinstance(item, dict):
             continue
@@ -300,20 +316,39 @@ def _quota_info(exc: Exception) -> dict:
                         or violation.get("quotaId")
                         or info["metric"]
                     )
+                    for key in ("quotaId", "description"):
+                        if violation.get(key):
+                            info["text"].append(str(violation[key]))
         elif "RetryInfo" in kind:
             info["retry_after"] = _parse_retry_delay(item.get("retryDelay"))
     return info
 
 
-def _is_daily_quota(metric: str | None) -> bool:
+_DAILY_MARKERS = ("per day", "per_day", "perday", "per-day", "daily")
+
+# A per-minute window never needs more than about a minute's wait, so a server
+# hint far beyond that means a long (daily) window even when the wording is one
+# we have never seen. And no single sleep may exceed _MAX_RETRY_SLEEP_S: on
+# 2026-12-16 the indexer slept 65,179 s (18 h) on a hint, hanging the caller.
+_LONG_WINDOW_HINT_S = 300
+_MAX_RETRY_SLEEP_S = 120
+
+
+def _is_daily_quota(info: dict) -> bool:
     """True for a per-DAY allowance, which no backoff window will outlast.
 
     Retrying a daily quota burns 10+20+40+80 = 150s per batch before failing
     anyway, then repeats that on every remaining file. Fail fast instead.
+
+    Checks the metric name, the payload's own wording (message, violation
+    description, quotaId — see ``_quota_info``), and finally the server's
+    retry hint: one longer than a few minutes cannot be a per-minute window.
     """
-    return bool(metric) and any(
-        marker in metric.lower() for marker in ("per_day", "perday", "per-day", "daily")
-    )
+    texts = [info.get("metric") or "", *info.get("text", [])]
+    if any(marker in t.lower() for t in texts for marker in _DAILY_MARKERS):
+        return True
+    hint = info.get("retry_after")
+    return hint is not None and hint > _LONG_WINDOW_HINT_S
 
 
 _quota_reported = False        # dump the full 429 payload once per process
@@ -362,9 +397,11 @@ def _embed_batch(batch: list[str]) -> list[list[float]]:
                         f"{json.dumps(info['raw'], ensure_ascii=False)[:800]}[/dim]"
                     )
 
-            if _is_daily_quota(info["metric"]):
+            if _is_daily_quota(info):
+                hint = info["retry_after"]
                 raise RuntimeError(
-                    f"Daily embedding quota exhausted ({info['metric']}). Retrying "
+                    f"Daily embedding quota exhausted ({info['metric'] or 'metric not reported'}"
+                    f"{f'; server says retry in {hint:g}s' if hint else ''}). Retrying "
                     f"cannot help before the daily window resets — nothing was "
                     f"written for this document. Rerun tomorrow, or raise the quota."
                 ) from exc
@@ -377,11 +414,14 @@ def _embed_batch(batch: list[str]) -> list[list[float]]:
                     f"per-minute quota has recovered."
                 ) from exc
 
-            wait = info["retry_after"] or delay
+            wanted = info["retry_after"] or delay
+            wait = min(wanted, _MAX_RETRY_SLEEP_S)
+            source = " (server hint)" if info["retry_after"] else ""
+            if wait < wanted:
+                source += f" (capped from {wanted:g}s)"
             console.print(
                 f"[yellow]⏳ Rate limited (attempt {attempt}/"
-                f"{EMBED_MAX_ATTEMPTS}) — waiting {wait:g}s"
-                f"{' (server hint)' if info['retry_after'] else ''}"
+                f"{EMBED_MAX_ATTEMPTS}) — waiting {wait:g}s{source}"
                 f"; pace now {_pace_delay:g}s[/yellow]"
             )
             time.sleep(wait)
@@ -464,6 +504,7 @@ def assign_legacy_documents(owner_id: str) -> int:
                 metadatas=[metadata for _, metadata in updates],
             )
             migrated += len(updates)
+            _invalidate_bm25()  # owners changed; chunk count did not
         offset += len(ids)
         if len(ids) < OWNER_MIGRATION_BATCH_SIZE:
             break
@@ -478,6 +519,7 @@ def index_chunks(
     document_key: str | None = None,
     source_metadata: dict | None = None,
     owner_id: str | None = None,
+    on_progress=None,
 ) -> int:
     """Embed and store already-created chunks from any source adapter.
 
@@ -486,6 +528,9 @@ def index_chunks(
     metadata and passed through retrieval. ``document_key`` is the stable
     identity of the source; YouTube uses a video ID so title changes replace
     the same document instead of creating a duplicate.
+
+    ``on_progress(stage, done, total)`` reports stage ``"embedding"`` with
+    passages stored so far, so the API can show progress after OCR is done.
     """
     if not chunks:
         console.print("[red]❌ No text chunks created.[/red]")
@@ -540,6 +585,8 @@ def index_chunks(
         )
     ]
     resumed = len(chunks) - len(pending)
+    if on_progress is not None:
+        on_progress("embedding", resumed, len(chunks))
     if resumed:
         console.print(
             f"   [dim]↩️  Resuming: {resumed}/{len(chunks)} chunks already "
@@ -586,6 +633,8 @@ def index_chunks(
                     metadatas=[_metadata_for(i) for i in positions],
                 )
                 progress.update(task, advance=len(positions))
+                if on_progress is not None:
+                    on_progress("embedding", resumed + start + len(positions), len(chunks))
 
                 if start + EMBED_BATCH_SIZE < len(pending):
                     time.sleep(_pace_delay)
@@ -611,6 +660,7 @@ def index_chunks(
     stale_ids = [stored_id for stored_id in stored_ids if stored_id not in current_ids]
     if stale_ids:
         collection.delete(ids=stale_ids)
+    _invalidate_bm25()  # a re-index can change text without changing the count
 
     total_in_db = collection.count()
     added = total_in_db - before
@@ -633,6 +683,7 @@ def index_document(
     source_metadata: dict | None = None,
     file_path=None,
     owner_id: str | None = None,
+    on_progress=None,
 ) -> int:
     """
     Index extracted text into ChromaDB.
@@ -734,18 +785,24 @@ def index_document(
         return index_chunks(
             all_chunks, source_name, source_type,
             document_key=identity, source_metadata=metadata, owner_id=owner_id,
+            on_progress=on_progress,
         )
 
 
-def _find_document_id(source_name: str, owner_id: str | None = None) -> str | None:
-    """Resolve a displayed source name to its stored document ID."""
+def _find_document_id(source_name: str, owner_id: OwnerScope = None) -> str | None:
+    """Resolve a displayed source name to its stored document ID.
+
+    Returns None when the name is ambiguous inside the scope (for example a
+    user uploaded a file with the same name as a shared one), so a citation is
+    never resolved to a guessed document.
+    """
     metadatas = _get_collection().get(include=["metadatas"])["metadatas"] or []
     matches = {
         md.get("document_id")
         for md in metadatas
         if md
         and md.get("source_name", "").casefold() == source_name.casefold()
-        and (owner_id is None or md.get("owner_id") == owner_id)
+        and owner_allowed(owner_id, md.get("owner_id"))
     }
     matches.discard(None)
     return next(iter(matches)) if len(matches) == 1 else None
@@ -810,17 +867,25 @@ def remove_document(source_name: str, owner_id: str | None = None) -> int:
     if not doc_id:
         return 0
 
+    # Filter the delete by owner too, not just by the id found in scope: a
+    # legacy unscoped document_id could otherwise match another corpus's chunks.
+    where: dict = {"document_id": doc_id}
+    owner_clause = owner_where(owner_id)
+    if owner_clause is not None:
+        where = {"$and": [where, owner_clause]}
+
     # Count first: delete(where=...) doesn't report how much it removed.
-    matching = collection.get(where={"document_id": doc_id}, include=[])["ids"]
+    matching = collection.get(where=where, include=[])["ids"]
     if not matching:
         return 0
 
-    collection.delete(where={"document_id": doc_id})
+    collection.delete(where=where)
+    _invalidate_bm25()
     return len(matching)
 
 
 def get_chunk(
-    chunk_id: str, source_name: str, owner_id: str | None = None,
+    chunk_id: str, source_name: str, owner_id: OwnerScope = None,
 ) -> dict | None:
     """Return one indexed passage after verifying its displayed source name.
 
@@ -835,7 +900,7 @@ def get_chunk(
         return None
 
     md = (got["metadatas"] or [{}])[0] or {}
-    if owner_id is not None and md.get("owner_id") != owner_id:
+    if not owner_allowed(owner_id, md.get("owner_id")):
         return None
     if md.get("source_name", "").casefold() != source_name.casefold():
         return None
@@ -858,7 +923,7 @@ def get_chunk_by_citation(
     source_name: str,
     page_number: int,
     preview: str,
-    owner_id: str | None = None,
+    owner_id: OwnerScope = None,
 ) -> dict | None:
     """Resolve a legacy citation only when its preview identifies one exact chunk.
 
@@ -947,7 +1012,7 @@ def get_document_chunks(
     return rows
 
 
-def get_stats(owner_id: str | None = None) -> dict:
+def get_stats(owner_id: OwnerScope = None) -> dict:
     """Get statistics about the indexed documents.
 
     Every chunk carries {"page", "source"} metadata, so we can aggregate it into
@@ -969,7 +1034,10 @@ def get_stats(owner_id: str | None = None) -> dict:
 
         metadatas = collection.get(include=["metadatas"])["metadatas"] or []
         if owner_id is not None:
-            metadatas = [md for md in metadatas if md and md.get("owner_id") == owner_id]
+            metadatas = [
+                md for md in metadatas
+                if md and owner_allowed(owner_id, md.get("owner_id"))
+            ]
         count = len(metadatas)
 
         # source -> set of pages it contributed (a page yields several chunks)
@@ -978,9 +1046,11 @@ def get_stats(owner_id: str | None = None) -> dict:
         methods_by_source: dict[str, dict[str, int]] = {}
         types_by_source: dict[str, str] = {}
         urls_by_source: dict[str, str] = {}
+        owners_by_source: dict[str, set] = {}
         for md in metadatas:
             md = md or {}
             source = md.get("source_name", "unknown")
+            owners_by_source.setdefault(source, set()).add(md.get("owner_id"))
             types_by_source[source] = md.get("source_type", "unknown")
             if md.get("source_url"):
                 urls_by_source[source] = md["source_url"]
@@ -1006,6 +1076,9 @@ def get_stats(owner_id: str | None = None) -> dict:
                 "methods": methods_by_source.get(source, {}),
                 "source_type": types_by_source.get(source, "unknown"),
                 "source_url": urls_by_source.get(source),
+                # Internal: lets the API decide who may delete this entry. The
+                # API strips it before responding so owner UIDs never leave it.
+                "owner_ids": sorted(o for o in owners_by_source[source] if o),
             })
 
         return {

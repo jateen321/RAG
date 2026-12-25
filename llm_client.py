@@ -1,28 +1,32 @@
-"""Central factory for the Gemini client.
-
-Returns a ``google-genai`` Client for the backend named in ``LLM_BACKEND``:
-
-* ``"vertex"``    — Agent Platform / Vertex in *express mode*: API-key auth
-  (``VERTEX_API_KEY``), no ADC / project setup required.
-* ``"developer"`` — Gemini Developer API, API-key auth (``GEMINI_API_KEY``).
-
-Centralizing construction here means ``indexer``, ``retriever`` and
-``rag_engine`` all share one path, so switching backends is a one-line change
-in ``.env`` (``LLM_BACKEND``) instead of edits scattered across three files.
-"""
+"""Central factory for the Gemini Developer API client."""
 
 from google import genai
+from google.genai import types
 
-from config import LLM_BACKEND, GEMINI_API_KEY, VERTEX_API_KEY
+from config import GEMINI_API_KEY
+
+# Gemini answers 503 "model is experiencing high demand" during load spikes. Those
+# are transient, so chat calls retry them: up to 4 attempts, waiting about 1, 2, 4 s.
+# 429 (quota) is NOT retried here: rag_engine._quota_guard turns it into a clear
+# user message instead of waiting on a limit that will not lift in seconds.
+_RETRY_OPTIONS = types.HttpRetryOptions(
+    attempts=4,
+    initial_delay=1.0,
+    max_delay=8.0,
+    http_status_codes=[500, 502, 503, 504],
+)
 
 
-def get_client() -> genai.Client:
-    """Build the Gemini client for the backend selected in config."""
-    if LLM_BACKEND == "vertex":
-        # Agent Platform express mode — API key only. `enterprise=True` is the
-        # current name for what older google-genai called `vertexai=True`
-        # (both still work in 2.x). Passing project/location alongside api_key
-        # is rejected by the SDK, so express mode carries no location.
-        return genai.Client(enterprise=True, api_key=VERTEX_API_KEY)
-    # Gemini Developer API — simple API-key auth (free tier).
-    return genai.Client(api_key=GEMINI_API_KEY)
+def get_client(*, retry: bool = False) -> genai.Client:
+    """Build a Gemini Developer API client using the configured API key.
+
+    ``retry=True`` retries transient 5xx errors inside the SDK. It is opt-in
+    because the indexer and OCR run their own retry and pacing loops; stacking
+    SDK retries under those would multiply attempts.
+    """
+    if not retry:
+        return genai.Client(api_key=GEMINI_API_KEY)
+    return genai.Client(
+        api_key=GEMINI_API_KEY,
+        http_options=types.HttpOptions(retry_options=_RETRY_OPTIONS),
+    )

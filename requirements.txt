@@ -4,13 +4,13 @@
 # `pip freeze` only for emergency restore, not as this file.
 
 # ── LLM + vector store ───────────────────────────────────────────────
-google-genai>=2.0.0     # Required for Gemini 3.5+ via Developer API or Vertex/Agent Platform
+google-genai>=2.0.0     # Gemini Developer API
 chromadb>=1.5           # persistent vector database
 
 # ── PDF rendering + OCR ──────────────────────────────────────────────
 pymupdf>=1.26           # PDF -> image rendering (import: pymupdf)
-google-cloud-vision>=3.10 # managed dense-document OCR (uses Google Cloud ADC)
-pytesseract>=0.3.13     # Tesseract OCR wrapper — needs the `tesseract` binary
+httpx>=0.27             # OCR.space API calls (default OCR backend)
+pytesseract>=0.3.13     # optional local OCR — needs the `tesseract` binary
                         # installed separately (e.g. `brew install tesseract tesseract-lang`)
 pillow>=11.0            # image handling for OCR (import: PIL)
 
@@ -21,10 +21,12 @@ redis>=5.2              # shared rate limits and concurrency across API replicas
 uvicorn>=0.30           # ASGI server used to run the FastAPI app
 python-multipart>=0.0.20 # multipart parser for browser PDF uploads
 
+# ── AWS ──────────────────────────────────────────────────────────────
+boto3>=1.36             # private S3 bucket for original documents
+
 # ── Utilities ────────────────────────────────────────────────────────
 python-dotenv>=1.0      # load .env (import: dotenv)
 rich>=13.0              # pretty console output
-requests>=2.32          # regional Vertex embedding REST calls
 
 # ── YouTube transcript ingestion ─────────────────────────────────────
 youtube-transcript-api>=1.2,<2  # timestamped manual/automatic captions

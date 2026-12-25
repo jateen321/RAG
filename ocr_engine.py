@@ -7,18 +7,22 @@ text_quality.choose_method() decide how to extract it:
     "direct"  → the text layer is clean → use it as-is (fast, no OCR)
     "ocr"     → no/garbled text layer → rasterize and run the selected OCR backend
 
-Google Cloud Vision is the default OCR backend and uses Application Default
-Credentials. Tesseract remains available as a fully local backend.
+OCR.space (hosted API, OCR_SPACE_API_KEY) is the default backend, and Tesseract
+reads any page OCR.space cannot. Tesseract can also be chosen on its own (fully
+local), and Gemini OCR is optional and uses the configured Gemini Developer API.
 """
 
+import base64
 import io
 import random
 import re
+import threading
 import time
 import difflib
 import statistics
 import unicodedata
 
+import httpx
 import pymupdf  # formerly imported as `fitz` (deprecated alias)
 import pytesseract
 from PIL import Image
@@ -27,11 +31,14 @@ from rich.console import Console
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from config import (
-    GOOGLE_VISION_LANGUAGE_HINTS,
     OCR_BACKEND,
     OCR_MAX_ATTEMPTS,
     OCR_BACKOFF_BASE_S,
     OCR_MAX_WORKERS,
+    OCR_SPACE_API_KEY,
+    OCR_SPACE_ENGINE,
+    OCR_SPACE_MAX_BYTES,
+    OCR_SPACE_URL,
     TESSERACT_LANG,
     PDF_DPI,
     LAYER_CHECK_SAMPLE,
@@ -64,18 +71,33 @@ def _ocr_with_tesseract(png: bytes) -> str:
     return text.strip()
 
 
+class _PermanentOCRError(RuntimeError):
+    """A hosted-OCR failure that retrying cannot fix (bad key, quota, bad input).
+
+    Retrying these only burns backoff time: a rejected key was retried four
+    times (~16 s) before this existed.
+    """
+
+
+class _OCRAccountError(_PermanentOCRError):
+    """The key is missing or rejected, or the daily limit is used up, so every
+    other page would fail in the same way."""
+
+
 def _with_retry(fn, what: str):
     """Retry a hosted-OCR call with exponential backoff.
 
-    Hosted OCR fails transiently in two ways seen in practice: Vision 503
-    "service is currently unavailable", and Vertex 429 RESOURCE_EXHAUSTED under
-    per-minute quota. Neither means the page is unreadable — retrying works.
-    Without this, a single blip aborts an entire multi-hour index.
+    Hosted OCR can fail transiently with service-unavailable, timeout or
+    rate-limit errors. None of those means the page is unreadable — retrying
+    may work. Without this, a single blip aborts an entire multi-hour index.
+    A _PermanentOCRError is raised immediately instead.
     """
     last = None
     for attempt in range(OCR_MAX_ATTEMPTS):
         try:
             return fn()
+        except _PermanentOCRError:
+            raise
         except Exception as exc:                     # noqa: BLE001 - re-raised below
             last = exc
             if attempt == OCR_MAX_ATTEMPTS - 1:
@@ -93,60 +115,122 @@ def _with_retry(fn, what: str):
     raise RuntimeError(f"{what} failed after {OCR_MAX_ATTEMPTS} attempts") from last
 
 
-_vision_client = None
+def _fit_for_ocr_space(png: bytes) -> tuple[bytes, str]:
+    """Return (image bytes, MIME type) no larger than OCR_SPACE_MAX_BYTES.
 
-
-def _get_vision_client():
-    """Build the Vision client once and reuse it.
-
-    The previous code constructed ImageAnnotatorClient() inside the per-page
-    function, so every page paid credential lookup and TLS setup.
+    The grayscale PNG from _prepare_page is usually smallest for clean scans
+    (141 KB vs 402 KB as JPEG on a Hindi page), so send it as-is when it fits.
+    Noisy scans compress badly as PNG, so fall back to JPEG, then shrink the
+    image. Runs in worker threads: PIL encoding is thread-safe, PyMuPDF is not
+    involved here.
     """
-    global _vision_client
-    if _vision_client is None:
-        from google.cloud import vision
-        _vision_client = vision.ImageAnnotatorClient()
-    return _vision_client
+    if len(png) <= OCR_SPACE_MAX_BYTES:
+        return png, "image/png"
+    img = Image.open(io.BytesIO(png)).convert("L")
+    for scale in (1.0, 0.8, 0.65, 0.5):
+        candidate = img if scale == 1.0 else img.resize(
+            (int(img.width * scale), int(img.height * scale)), Image.LANCZOS,
+        )
+        for quality in (85, 70):
+            buf = io.BytesIO()
+            candidate.save(buf, format="JPEG", quality=quality)
+            if buf.tell() <= OCR_SPACE_MAX_BYTES:
+                return buf.getvalue(), "image/jpeg"
+    raise _PermanentOCRError(
+        f"Page image stays above the OCR.space size limit ({OCR_SPACE_MAX_BYTES} "
+        "bytes) even at half resolution; raise OCR_SPACE_MAX_BYTES on a PRO plan."
+    )
 
 
-def _ocr_with_google_vision(png: bytes) -> str:
-    """Run Cloud Vision dense-document OCR using ADC authentication."""
-    try:
-        from google.cloud import vision
-    except ImportError as exc:
-        raise RuntimeError(
-            "Google Cloud Vision OCR requires google-cloud-vision. "
-            "Install it with: .venv/bin/python -m pip install -r requirements.txt"
-        ) from exc
+def _ocr_with_ocr_space(png: bytes) -> str:
+    """Run OCR.space (https://ocr.space/ocrapi) on one page image.
+
+    The API reports most failures inside a 200 JSON body (IsErroredOnProcessing,
+    OCRExitCode, FileParseExitCode), so both the HTTP status and the body are
+    checked inside the retried callable. Auth, quota and validation failures
+    are permanent; timeouts, server errors and 429s are retried.
+    """
+    if not OCR_SPACE_API_KEY:
+        raise _OCRAccountError(
+            "OCR_BACKEND is 'ocr_space' but OCR_SPACE_API_KEY is not set."
+        )
+    image, mime = _fit_for_ocr_space(png)
+    form = {
+        "base64Image": f"data:{mime};base64,{base64.b64encode(image).decode()}",
+        "OCREngine": OCR_SPACE_ENGINE,
+        "scale": "true",
+    }
 
     def _call():
-        client = _get_vision_client()
-        response = client.document_text_detection(
-            image=vision.Image(content=png),
-            image_context=vision.ImageContext(
-                language_hints=GOOGLE_VISION_LANGUAGE_HINTS
-            ),
+        response = httpx.post(
+            OCR_SPACE_URL,
+            headers={"apikey": OCR_SPACE_API_KEY},
+            data=form,
+            timeout=120,
         )
-        # The in-band check MUST live inside the retried callable. Vision reports
-        # transient failures ("The service is currently unavailable") on the
-        # RESPONSE rather than by raising, so checking it outside the retry means
-        # the retry sees success and the error escapes un-retried. Observed
-        # exactly that way on 2026-08-25 before this was moved inward.
-        if response.error.message:
-            raise RuntimeError(
-                f"Google Cloud Vision OCR failed: {response.error.message}"
+        if response.status_code in (401, 403):
+            # Bad key, or the free plan's daily request limit: retrying cannot help.
+            raise _OCRAccountError(
+                f"OCR.space rejected the request (HTTP {response.status_code}): "
+                f"{response.text[:200].strip()}. Check OCR_SPACE_API_KEY and your "
+                "plan's request limits."
             )
-        return response
+        response.raise_for_status()  # 429 / 5xx → retried by _with_retry
+        body = response.json()
+        if isinstance(body, str):  # some failures come back as a bare JSON string
+            raise RuntimeError(f"OCR.space error: {body[:200]}")
+        results = body.get("ParsedResults") or []
+        if body.get("IsErroredOnProcessing") or body.get("OCRExitCode") not in (1, 2):
+            message = body.get("ErrorMessage") or body.get("ErrorDetails") or "unknown error"
+            if isinstance(message, list):
+                message = "; ".join(str(m) for m in message)
+            parse_codes = {r.get("FileParseExitCode") for r in results}
+            # -20 = timeout, -10 = engine parse error, -99 = unknown: worth a retry.
+            if parse_codes & {-20, -10, -99} or "timed out" in str(message).lower():
+                raise RuntimeError(f"OCR.space transient failure: {message}")
+            raise _PermanentOCRError(f"OCR.space could not process the page: {message}")
+        return "\n".join((r.get("ParsedText") or "") for r in results)
 
+    text = _with_retry(_call, "OCR.space OCR")
+    # OCR.space uses Windows line endings; keep the rest of the pipeline on "\n".
+    return text.replace("\r\n", "\n").strip()
+
+
+_ACCOUNT_PAUSE_S = 60 * 60
+_OUTAGE_PAUSE_S = 5 * 60
+_ocr_space_paused_until = 0.0
+# Tesseract is CPU- and memory-heavy, and OCR.space's workers would otherwise
+# all start one at the same moment on a small server.
+_backup_lock = threading.Lock()
+
+
+def _ocr_space_then_tesseract(png: bytes) -> str:
+    """Read a page with OCR.space, or with Tesseract when OCR.space cannot.
+
+    Without a backup, running out of the free daily limit halfway through a
+    book stored every remaining page as empty text. OCR.space is then left alone
+    for a while, because asking again for each page only wastes time.
+    """
+    global _ocr_space_paused_until
+    reason = "paused after an earlier failure"
+    if time.monotonic() >= _ocr_space_paused_until:
+        try:
+            return _ocr_with_ocr_space(png)
+        except Exception as exc:                     # noqa: BLE001
+            reason = str(exc)
+            pause = 0
+            if isinstance(exc, _OCRAccountError):
+                pause = _ACCOUNT_PAUSE_S
+            elif not isinstance(exc, _PermanentOCRError):
+                pause = _OUTAGE_PAUSE_S  # every retry failed
+            if pause:
+                _ocr_space_paused_until = time.monotonic() + pause
+            console.print(f"   [yellow]⚠ {reason} Using Tesseract instead.[/yellow]")
     try:
-        response = _with_retry(_call, "Google Cloud Vision OCR")
-    except Exception as exc:
-        raise RuntimeError(
-            "Google Cloud Vision OCR request failed. Confirm Application Default "
-            "Credentials, Vision API enablement, billing, and quota."
-        ) from exc
-
-    return response.full_text_annotation.text.strip()
+        with _backup_lock:
+            return _ocr_with_tesseract(png)
+    except Exception as exc:                         # noqa: BLE001
+        raise RuntimeError(f"OCR.space: {reason}; Tesseract: {exc}") from exc
 
 
 _gemini_client = None
@@ -169,13 +253,12 @@ Rules:
 def _ocr_with_gemini(png: bytes) -> str:
     """Run multimodal-LLM OCR (config.LLM_MODEL) on the page image.
 
-    ⚠ This backend's failure mode differs IN KIND from the other two. Tesseract
-    emits detectable garbage and Vision misorders blocks, but an LLM can emit
+    ⚠ This backend's failure mode differs IN KIND from Tesseract. An LLM can emit
     fluent, plausible text that was never on the page — and, measured here, it
     SILENTLY DROPS regions it cannot read instead of writing [ILLEGIBLE] as the
     prompt asks. Verified 2026-08-25 by whiting out two words of a printed verse:
     the model omitted them without any marker. Quiet data loss is harder to
-    detect downstream than noise, so prefer 'google_vision' for bulk indexing.
+    detect downstream than noise, so prefer 'tesseract' for routine indexing.
 
     Gemini 3.x manages sampling and reasoning settings for this request; the
     prompt provides the deterministic transcription constraints.
@@ -205,22 +288,21 @@ def _ocr_with_gemini(png: bytes) -> str:
             config=types.GenerateContentConfig(),
         )
 
-    # 21 of 90 benchmark pages failed with 429 RESOURCE_EXHAUSTED (Vertex
-    # express per-minute quota) purely for want of this.
+    # Retry transient quota and service errors before failing a page.
     try:
         response = _with_retry(_call, "Gemini OCR")
     except Exception as exc:
         raise RuntimeError(
-            "Gemini OCR request failed. Confirm LLM_BACKEND, the matching API "
-            "key, and per-minute quota."
+            "Gemini OCR request failed. Confirm GEMINI_API_KEY and per-minute "
+            "quota."
         ) from exc
 
     return (response.text or "").strip()
 
 
 _OCR_BACKENDS = {
+    "ocr_space": _ocr_space_then_tesseract,
     "tesseract": _ocr_with_tesseract,
-    "google_vision": _ocr_with_google_vision,
     "gemini": _ocr_with_gemini,
 }
 
@@ -229,13 +311,12 @@ def _prepare_page(page) -> bytes:
     """Rasterize + encode one page. MUST run on the main thread.
 
     PyMuPDF's Document is not thread-safe, so page rendering cannot move into a
-    worker. Splitting here is what makes concurrency safe AND cheap: rendering
-    is ~0.25 s while a Vision round-trip is ~2.6 s, so the part that stays
-    serial is ~10% of the work.
+    worker. Splitting here keeps the non-thread-safe render operation serial
+    while OCR work uses the configured worker pool.
 
     Encoding here rather than inside the backend also bounds memory. A rendered
     10.5 MP RGB page is ~31 MB in RAM; the grayscale PNG it becomes is ~1.6 MB.
-    With 8 workers in flight that is the difference between ~250 MB and ~13 MB.
+    With a few workers in flight that keeps memory use bounded.
     """
     img = _render_page(page)
     buf = io.BytesIO()
@@ -244,8 +325,8 @@ def _prepare_page(page) -> bytes:
         # refactor, so its measured accuracy still applies.
         img.save(buf, format="PNG")
     else:
-        # Hosted backends are upload-bound; grayscale is ~4x smaller for
-        # 0.9994 text similarity (measured 2026-08-25).
+        # Hosted backends (OCR.space, Gemini) are upload-bound; grayscale keeps
+        # payloads smaller.
         img.convert("L").save(buf, format="PNG", optimize=True)
     return buf.getvalue()
 
@@ -318,7 +399,7 @@ def _verify_text_layer(doc) -> bool:
     return trusted
 
 
-def _ocr_pages(doc, page_nums: list[int], progress=None, task=None) -> dict[int, str]:
+def _ocr_pages(doc, page_nums: list[int], progress=None, task=None, on_page=None) -> dict[int, str]:
     """OCR the given pages, concurrently when OCR_MAX_WORKERS > 1.
 
     Only the network call is parallel. Each chunk is rasterized and encoded on
@@ -372,6 +453,8 @@ def _ocr_pages(doc, page_nums: list[int], progress=None, task=None) -> dict[int,
         results[n] = text
         if progress is not None:
             progress.update(task, advance=1)
+        if on_page is not None:
+            on_page()
 
     def _failed(n, exc):
         console.print(f"   [red]page {n + 1}: OCR failed — {exc}[/red]")
@@ -425,12 +508,15 @@ def _ocr_pages(doc, page_nums: list[int], progress=None, task=None) -> dict[int,
     return results
 
 
-def extract_text_from_pdf(pdf_path: str) -> list[dict]:
+def extract_text_from_pdf(pdf_path: str, on_progress=None) -> list[dict]:
     """
     Extract text from a PDF, routing each page to the right method.
 
     Args:
         pdf_path: Path to the PDF file.
+        on_progress: Optional ``(stage, done, total)`` callback, called with
+            stage ``"reading"`` as pages finish, so the API can show live
+            page counts. The terminal progress bar is unaffected.
 
     Returns:
         List of dicts with keys: 'page', 'text', 'method'
@@ -479,8 +565,23 @@ def extract_text_from_pdf(pdf_path: str) -> list[dict]:
     ) as progress:
         task = progress.add_task("🔍 Extracting text", total=total_pages)
         progress.update(task, advance=method_counts["direct"])  # direct pages are free
+
+        # _done runs on this thread in both OCR paths (workers only make the
+        # network call), so a plain counter is safe here.
+        pages_read = method_counts["direct"]
+        if on_progress is not None:
+            on_progress("reading", pages_read, total_pages)
+
+        def _page_finished():
+            nonlocal pages_read
+            pages_read += 1
+            on_progress("reading", pages_read, total_pages)
+
         if ocr_pages:
-            ocr_text = _ocr_pages(doc, ocr_pages, progress, task)
+            ocr_text = _ocr_pages(
+                doc, ocr_pages, progress, task,
+                on_page=_page_finished if on_progress is not None else None,
+            )
 
     # ── Assemble in page order ───────────────────────────────────────
     pages_text = []

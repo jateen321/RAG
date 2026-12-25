@@ -45,6 +45,7 @@ class WebSearchTests(unittest.TestCase):
         config = model.models.generate_content.call_args.kwargs["config"]
         self.assertTrue(config.tools)
         self.assertIsNotNone(config.tools[0].google_search)
+        self.assertIn("ANSWER LANGUAGE: English.", config.system_instruction)
         self.assertEqual(result["answer_basis"], "web")
         self.assertFalse(result["web_search_available"])
 

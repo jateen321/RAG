@@ -8,7 +8,9 @@ Consolidated findings for the Hindi/English RAG app. Each result is tagged with 
   ported into this repo. *Action: port the script/results back to make it reproducible here.*
 - ⚪ **Hypothesis** — believed/expected, not yet measured.
 
-Last updated: 2026-09-12.
+Last updated: 2026-12-17.
+
+- 🟢 **Repo-verified (2026-10-19, superseded by §69):** Single-user mode skips application sign-in and treats every request as the local administrator. The production Compose file publishes ports 80/443, so deployment ingress must be restricted at the VM firewall/security group.
 
 - 🟣 **Cloud session (2026-09-16):** The Swadhyay Sadan course page exposed 342 book entries in 12 folders; 59 filename labels were visually truncated with ellipses and should be verified before download.
 - 🟢 **Repo-verified (2026-09-16):** `AuthGate` rendered Firebase auth errors as a third item in the sign-in tray's single flex row, allowing long errors to compete horizontally with the Sign in button. The new error state moves the message to a full-width second row; frontend lint and production build both pass.
@@ -132,6 +134,10 @@ body). They are left as-is so existing references stay valid; cite a section by 
   single-bracket `[source, locator]` form only after that exact source-and-locator match;
   unrelated bracketed prose remains literal. The focused static-render check covers all
   three wrappers, including the single-bracket delimiter drift seen in a saved answer.
+- 🟢 **Repo-verified (2026-10-24):** PDF passage labels use
+  `filename · पृष्ठ N / Page N`. The citation parser accepts comma, period, or middle-dot
+  separators between source and locator, so these labels can render as source buttons
+  while existing comma-form citations remain supported.
 
 ---
 
@@ -1520,6 +1526,10 @@ owns the ingestion concurrency lease. The frontend submits folder files as indep
 closed tab cannot strand a parent batch lock. The old process-local/parent-job behavior above is
 retained only as historical context.
 
+**Revised 2026-12-10 (🟢 repo-verified):** that worker was reverted (`44b24f8`); `index_jobs.py` is
+gone on the `aws` branch, and `/upload` again indexes inside the request and returns `201`. See §60
+for the progress store that replaced it, which carries the same single-process caveat.
+
 ## 48. Local Chroma state limits horizontal scaling (2026-09-16)
 
 🟢 **Repo-verified:** `docker-compose.production.yml` mounts `./chroma_db`, uploaded `./data`, and
@@ -1595,3 +1605,1221 @@ the raw `⟦...⟧` marker instead of a numbered citation. Source serialization 
 Caddy `/api/health` at 502. A 4 GiB swap file on the existing disk restored healthy containers and
 HTTP 200; startup exceeded the release script's former 120-second wait. The ownership migration also
 fetched all Chroma metadata at once, so its reads are now paged.
+
+## 56. Docker does not copy local environment files into the image (2026-10-23)
+
+🟢 **Repo-verified:** `.dockerignore` excludes `.env` and `.env.*` from the Docker build context,
+while Compose supplies `.env.production` to the backend at runtime through `env_file`. A successful
+API-key test from the host's `.env` therefore does not verify which key the running container uses.
+
+## 57. Production Caddy is restarting with no public web listener (2026-10-24)
+
+🟢 **VM-observed:** backend, frontend, and Redis report healthy, but the Caddy container is
+restarting and the VM has no listener on ports 80 or 443. Direct access to the VM IP therefore
+fails before reaching the application.
+
+🟡 **Hypothesis:** `.env.production` sets `APP_DOMAIN` and `API_DOMAIN` to the same hostname, while
+`Caddyfile` declares separate site blocks for both. Check Caddy logs to confirm whether the
+duplicate site address is the startup error; the app-domain block already proxies `/api/*` to the
+backend.
+
+## 59. YouTube transcript errors hide HTTP status in library exceptions (2026-10-24)
+
+🟢 **Dependency-verified:** the installed `youtube-transcript-api` maps HTTP 429 to `IpBlocked` and
+wraps other HTTP errors in `YouTubeRequestFailed`, storing the status in its `reason` text. Retry
+classification must handle both the named rate-limit exception and the wrapped 503 status.
+
+## 60. Upload progress: the screen "froze" because of the dialog, not the server (2026-12-10)
+
+🟢 **Repo-verified:** `/upload` already ran OCR and embedding via `run_in_threadpool`, so the API
+stayed responsive. The freeze was the frontend: a full-screen `.modal-backdrop` stayed up with Cancel
+disabled until every file finished. Fix: an `uploadJob` state outside the dialog drives a header pill
+(end of the "Ask your books" row); the dialog can be hidden and reopened by clicking the pill.
+
+🟢 **Repo-verified:** one HTTP request answers only once, so page counts need a second channel. The
+browser sends a `job_id` with `/upload` and polls `GET /upload/progress/{job_id}` →
+`{stage, done, total}` (`reading` = pages, `embedding` = passages). An `on_progress` callback is
+threaded through `extract_document` → `extract_text_from_pdf` → `_ocr_pages` and `index_chunks`.
+The poll endpoint must NOT share the `ingest` concurrency lease, or its own upload makes every poll
+"busy". The store is an in-memory dict, so it assumes one Uvicorn process (as §47). Evidence:
+`tests/test_upload_progress.py` 5/5 pass. **Not done yet:** the header pill does not poll this
+endpoint, so it still counts files, not pages.
+
+🟢 **Repo-verified:** the full suite has 26 failures (16 fail + 10 error, Firebase/guest-auth tests)
+that predate this work: identical failure list on the parent commit (190 tests) and after (195).
+
+## 61. Closing the dev terminal orphaned the frontend and "disconnected" the library (2026-12-10)
+
+🟢 **Repo-verified:** `dev.py` starts each child with `start_new_session=True` and stops them in a
+`finally`, but handled only SIGINT/SIGTERM. Closing a terminal sends SIGHUP, which ended `dev.py`
+without the `finally`; the children, in their own sessions, never got the hang-up. Observed: nothing
+on port 8000, no `dev.py` process, a 9-hour-old orphaned `vinext dev` still serving port 3000, so
+the page loaded but every library request failed. Fix: `dev.py` now treats SIGHUP like Ctrl+C; the
+new `ShutdownTests` fails without it (`KeyError: SIGHUP`) and passes with it. SIGKILL still cannot be
+caught. Recovery: `lsof -nP -iTCP:3000 -sTCP:LISTEN`, stop the leftover, restart.
+
+⚪ **Hypothesis:** the backend died later than `dev.py`, when `.py` edits made Uvicorn's reloader
+print "Reloading…" to the closed terminal. Not reproduced.
+
+🟢 **Repo-verified:** `dev.py` binds `::1`, so `curl http://127.0.0.1:8000/health` fails (HTTP 000)
+while `http://[::1]:8000/health` returns 200. Probe the IPv6 loopback before declaring it down.
+
+## 62. Saving `.env` restarts the backend, which would kill an in-flight import (2026-12-10)
+
+🟢 **Observed locally:** the dev log showed `↻ .env changed` → `■ Stopping FastAPI backend...` at
+least 5 times (`.env` mtime 20:48:09); the saves were the owner adding a Google Cloud Vision key.
+`dev.py` restarts the backend on any `.env` change, which ends any in-flight `/upload`.
+
+🟢 **Observed locally (corrected same day):** `making-india-awesome-chetan-bhagat.pdf` (124 pages:
+122 direct, 2 OCR → 471 passages, 24 batches of 20) had already finished: `/health` lists it with
+471 chunks. An earlier note here said it was missing; that check ran while the backend was mid-
+restart and the page showed "Connecting…". Lesson: check `/health`, not the UI, after a restart.
+Embedding pace was ~1 min/batch with no 429/quota lines in the retained log (cause not established).
+
+🟢 **Repo-verified (recovery):** an interrupted import is cheap to rerun: the OCR cache skips OCR,
+and `index_chunks` resumes chunks whose id and `content_hash` are already stored.
+
+## 63. Indexed documents whose PDF left `data/` return 404 (2026-12-10)
+
+🟢 **Observed locally:** `/documents/the_difficulty_of_being_good_gurucharan.pdf` → 404 "Document
+not found." `/health` lists it (560 chunks), but the file exists only in `~/Downloads`.
+`resolve_data_document` serves only from `data/` (and `INDEX_FOLDER_ROOTS` is `data/`), so the file
+was in `data/` at indexing time and later left it. 5 of 27 file-backed library entries are in this
+state (Gurucharan, `CIL.pdf` ×2, a résumé ×2), all present in `~/Downloads`. `data/` is
+git-ignored, so `git stash -u` cannot have removed them. Fix: copy the file back into `data/`.
+The index does not notice a missing source, so the UI still offers the broken link.
+
+## 64. OCR.space is the default OCR backend; Engine 2 beats Engine 3 for Hindi (2026-12-10)
+
+Context: a Google Cloud Vision port (API-key auth) was tried and fully reverted the same day; its
+key returned `403 PERMISSION_DENIED`. OCR.space replaced it.
+
+🟢 **Measured locally**, page 2 of `027. Bhagya Likhne Ki Kalam - Karm.pdf` (Hindi, 300 DPI):
+
+| | Engine 2 | Engine 3 |
+|---|---|---|
+| Time | 2.6 s | 8.8 s |
+| Errors seen | one stray `米` | `पुनर्रस्थापना` (doubled र) |
+| Output | plain text | Markdown (`# **…**`), which would pollute chunks |
+| Free quota | 25,000/month | 1,000/month |
+
+Engine 2 is the default (`OCR_SPACE_ENGINE`). The grayscale PNG (141 KB) was smaller than JPEG
+q85 (402 KB) for this clean scan, so PNG is sent when it fits and JPEG/downscaling is only the
+fallback for the free plan's 1 MB limit.
+
+🟢 **Repo-verified:** `_PermanentOCRError` makes `_with_retry` fail fast on a rejected key, quota, or
+validation error (the Vision 403 had been retried 4×, ~16 s). Timeouts (`FileParseExitCode -20`),
+429 and 5xx are retried. OCR.space returns `\r\n`; normalised to `\n`. Evidence:
+`tests/test_ocr_space.py` 9/9; full suite 205 tests with the 26 pre-existing failures; one real
+page through `_ocr_page` in 2.5 s.
+
+⚪ **Quota risk (from the docs, not hit yet):** the free plan allows 500 requests/day per IP, and
+`_verify_text_layer` spends 3 OCR calls on every PDF, so a large scanned book can exhaust a day.
+
+## 65. Memory on the 2 GB AWS VM (t4g.small), first measurement (2026-12-15)
+
+🟢 **Measured on the VM** (`ec2-user@52.62.221.119`, read-only `free -m` + `docker stats`),
+stack up for 2 minutes, no user traffic:
+
+- Amazon Linux 2023, **aarch64** (Graviton), 2 vCPU. Usable RAM is **1,840 MB**, not 2,048.
+- A 2 GB swap file already exists (unused). `free`: 1,000 MB used, **699 MB available**.
+
+| Container | RAM |
+|---|---|
+| backend (uvicorn) | **765 MiB** |
+| frontend (node + `npm run start` wrapper) | 135 MiB |
+| caddy | 19 MiB |
+| redis | 11 MiB |
+
+The backend is ~275 MiB above the estimate (~200 MB imports + ~290 MB HNSW index for 23,623 ×
+3,072-dim vectors).
+
+🟢 **Measured on the VM, one `/ask` from inside the backend container** (status 200, 24.8 s;
+`memory.peak` read from the container's cgroup):
+
+| Backend | now | peak since start |
+|---|---|---|
+| Before any query (up 4 min) | 765 MiB | **1,074 MiB** |
+| After one query | **1,113 MiB** | **1,261 MiB** |
+
+VM after the query: 1,298 MB used, **401 MB available**, swap 36 MB in use.
+
+- The first query added ~350 MiB that stays. That matches the ~290 MB index, which suggests
+  Chroma loads the index lazily on first use (inferred from the size match, not proven).
+- ⚪ Unexplained: the backend already peaked at 1,074 MiB during startup, before any query.
+
+Doc mismatch: `deploy/README.md` assumes an Ubuntu VM and user `ubuntu`; this VM needs `ec2-user`.
+
+🟢 **VM state ~20 min later, idle** (still the October images): backend **1.27 GiB**, swap
+**727 MB** used (was 36 MB), 418 MB available. Public site HTTP 200 in 1.3 s, but
+`GET /api/health` took **24.7 s**: it runs `get_stats` over all **24,528 chunks** on every call.
+The health response also lists every document name to anyone who can reach the URL.
+- The index holds duplicate copies of some books under two names (e.g. `CIL.pdf` and
+  `data/CIL.pdf`, `SRIMAD-BHAGAVAD-GITA.pdf` 857 chunks and `data/SRIMAD-BHAGAVAD-GITA.pdf` 240),
+  so part of the index memory is spent on duplicates.
+
+🟢 **VM resized to `t4g.medium` (4 GB)** (instance metadata; booted 2026-12-15 01:02). After
+restarting the October images with `up -d --no-build`: all 4 containers healthy, site HTTP 200
+in 1.2 s, **1,973 MB available**, swap 0. An image rebuild of `b054558` was started and
+cancelled, so the running app is still the October code.
+
+## 66. YouTube metadata: one cheap listing call, but playlist videos lose their upload date (2026-12-15)
+
+🟢 **Repo-verified (code read):** `ingest_youtube` makes **one** `yt-dlp` `extract_info` call per
+URL with `extract_flat="in_playlist"`, so a playlist or channel is listed without opening each
+video's page. Already-indexed videos are skipped before any network call; captions come from the
+free `youtube-transcript-api` first (2 requests: list, then fetch), paid fallbacks only after.
+
+🟢 **Measured in the Mac index** (chunks by `video_id`):
+
+| Source | Chunks | With `upload_date` |
+|---|---|---|
+| Single video URL (full extraction) | 739 | 739 (100%) |
+| Video from a playlist (flat listing) | 505 | **89 (18%)** |
+
+Flat listing is the cost: its entries usually carry id, title and duration but not the upload
+date. 🟢 **Tested from the AWS VM (2026-12-15), inside the backend container:** YouTube blocks both
+free paths. `yt-dlp` → `Sign in to confirm you're not a bot`; `youtube-transcript-api` → IP ban
+(its error suggests proxies). So on the VM, playlists/channels cannot be listed, and captions
+depend entirely on the paid fallbacks (`YOUTUBE_TRANSCRIPT_AI_API_KEY`, `SERPAPI_YOUTUBE_KEY`).
+🟢 **Why the fallbacks don't help on the VM:** the running October image has **0** lines of
+`_fetch_with_transcript_ai` / `_fetch_with_serpapi`; the code arrived later (`b054558` is on disk,
+not built). The keys do reach the container. Called directly from the container, both services
+work: youtube-transcript.ai HTTP 200 (9 requests left today), SerpApi HTTP 200 with 467 segments.
+Fix: rebuild the backend image. Neither fallback can list playlists or channels.
+**Done 2026-12-15:** backend image rebuilt from `b054558` and only the backend recreated
+(`up -d --no-deps`); healthy, fallback code present (4 matches), site HTTP 200. Frontend is still
+the October image. ⚪ Not yet tested: a real YouTube ingest through the app.
+
+## 67. Chat "Request failed (500)" on the VM is Gemini overload, not the VM (2026-12-15)
+
+🟢 **From the VM backend logs:** every 500 on `POST /ask` ends in
+`google.genai.errors.ServerError: 503 UNAVAILABLE ... This model is currently experiencing high
+demand` (`gemini-3.5-flash-lite`), raised at three call sites: `generate_queries`
+(`retrieval_pipeline.py:135`), `rerank_candidates` (`:267`) and the final answer
+(`rag_engine.py:446`). A request between them returned 200, so the failures are intermittent.
+`llm_client.get_client()` sets no retry, so one 503 fails the whole question, and the API turns
+it into a generic 500.
+
+🟢 **Fix (repo-verified):** `get_client(retry=True)` retries 500/502/503/504 inside the SDK
+(4 attempts, ~1/2/4 s), used only by `rag_engine` and `retrieval_pipeline`; the indexer and OCR
+keep their own loops. Query planning and reranking now catch `APIError` (was `ClientError`, 4xx
+only), so a 503 falls back to the original query / RRF order. A 5xx on the final answer becomes
+HTTP 503 "The AI model is busy right now. Please try again in a minute." (the frontend shows the
+API's `detail`). `tests/test_gemini_overload.py` 7/7; full suite 212 tests, the same 26 failures
+as without the change.
+
+## 68. Free-tier embedding quota counts each batched text as one request (2026-12-16)
+
+🟢 **From the 429 payload** (chunk-size sweep, `experiments/chunk_size/sweep.py`): the limit hit
+was `generativelanguage.googleapis.com/embed_content_free_tier_requests`, **limit 100 per minute**,
+Gemini Developer API free tier. The run sent 30 questions in one call, then 50-chunk batches, and was
+throttled within the first minute: two or three calls cannot reach 100 unless **every text in a
+batch counts as one request**. So batching saves round trips but not quota here.
+This is a different backend from §10 (Vertex, ~100K tokens/min); §10's numbers no longer describe
+the app, which now uses only `GEMINI_API_KEY`.
+
+🟢 **Daily cap confirmed by a second 429 the same day:** same metric name, `limit: 1000`,
+description "Embed content requests per day limit exceeded on Free Tier", retry hint 18h6m (the
+reset is midnight Pacific). So any job embedding more than ~1,000 texts per day cannot finish, and
+the quota is per Google project, so a long local job can starve the deployed app's query embeddings.
+
+🟢 **Bug: `indexer._is_daily_quota` misses this cap.** It looks for `per_day`/`daily` in the
+*metric name*, but the free tier uses one name, `embed_content_free_tier_requests`, for both the
+per-minute and the per-day limit; only the *description* says "per day". So the fail-fast never
+fires, and `_embed_batch` obeys the server hint instead: it slept 65,179 s (18 h) in place. An
+upload that hits the daily cap in the app would hang the same way rather than fail.
+
+🟢 **Fixed (2026-12-17).** `_quota_info` now also collects the payload's wording (`str(exc)`, the
+error message, each violation's `quotaId` and `description`) into `info["text"]`, and
+`_is_daily_quota(info)` checks it for "per day" as well as the metric name. Two safety nets cover
+wording Google may change later. A retry hint over 300 s also counts as a long window and fails fast
+(per-minute hints were 16 s). No single retry sleep can exceed 120 s (`_MAX_RETRY_SLEEP_S`).
+`tests/test_embed_quota.py` builds fake 429s from the real per-minute and per-day wording. With the
+old code, the daily test did fail: it slept 65,179 s on every attempt and ended with the misleading
+"per-minute quota has recovered" message. The full suite shows 5 other failures in
+`test_conversation_memory` and `test_source_navigation`. The old code fails the same 5, so they are
+unrelated and were already there.
+
+🟢 **Work-loss bug in the sweep:** `embed()` saved its cache only after a whole chunk size finished,
+so a throttled or capped run discarded every batch it had already paid for (same pattern as §10).
+
+## 69. Firebase sign-in restored on `aws`; guests read the shared library with citations (2026-12-17)
+
+🟢 **Repo-verified:** `main` still had the complete Firebase setup; `aws` is `main` plus 45
+commits, and one of them (`9faf53e`) removed Firebase **and** switched Gemini to the Developer API
+in the same commit. So `git revert` would also have brought back the old Vertex code. Auth was
+restored file by file instead, leaving the Gemini changes untouched.
+
+🟢 **Access rules now enforced by the API** (`_readable_owner_ids` / `_corpus_owner_id` in `api.py`,
+filters in `owner_scope.py`):
+
+| Who | Reads | Writes to | History |
+|---|---|---|---|
+| Guest | shared library, **with citations** | — | not saved |
+| User | shared + own uploads (Chroma `owner_id $in [...]`) | own corpus | own only |
+| Admin (`admin` claim) | shared | shared | own only |
+
+A real in-memory Chroma test confirms the `$in` filter returns shared + own rows and not another
+user's. In the browser (dev server, no Firebase keys), a guest saw all 69 shared documents, opened
+a shared PDF (200), got a cited answer (`panchatantra.pdf` pp. 40–42), and was refused
+`/conversations`, `/upload`, and web search (401). The signed-in path is covered by unit tests
+only, until Firebase keys are configured.
+
+🟢 **Data-loss trap removed:** single-user `conversation_store._ensure_schema` ran
+`UPDATE conversations SET owner_id='single-user' WHERE owner_id != 'single-user'` on **every
+connection**. With real users it would merge everyone's chats into one account. Any Firebase-era
+owners on the VM were already rewritten by it. Now only pre-auth owners (`single-user`,
+`local-user`, empty) move, and only to `LEGACY_ADMIN_UID` when set.
+
+🟢 **Guests behind Caddy shared one rate-limit bucket:** uvicorn trusts `X-Forwarded-For` only from
+`127.0.0.1` by default, so every guest appeared as Caddy's container IP (10 asks/min shared by all
+guests). The backend now runs with `--forwarded-allow-ips '*'`, which is safe only because its port
+is unpublished and Caddy overwrites the header.
+
+🟢 **Firebase Admin on AWS needs a service-account key** (Firebase docs: session cookies "can only be
+generated using authorized service accounts"; verification needs only the project ID). It is a
+Compose secret at `secrets/firebase-admin.json`; `secrets/` was not in `.gitignore` or
+`.dockerignore` and now is in both.
+
+🟢 **Test baseline:** before this change 26 tests failed (the tenancy tests were written for
+Firebase); after it, 219/220 pass. Still failing, unrelated: `test_citations_use_one_exact_retrieved_label_each`
+expects prompt wording replaced on 2026-10-24 (`c9abb5e`). Also pre-existing: `npm run lint` crashes
+inside `eslint-plugin-react` under ESLint 10 (`getFilename is not a function`) on any file.
+
+🟢 **Local data gap:** `CIL.pdf` (and possibly others) is indexed but absent from local `data/`, so
+its source link returns 404 — the case S3-as-source-of-truth is meant to remove.
+
+🟢 **Cross-user file leak caught in review, fixed in the follow-up commit:** opening `/documents` to
+guests exposed an old fallback. A shared-library lookup that misses retries against all of `data/`,
+so `GET /documents/users/<sha256(uid)>/notes.txt` (with or without a `data/` prefix) returned another
+user's private upload to guests and other users (test: all four requests 200). It was harmless on
+`main` only because `/documents` required sign-in. Fix: a file under `data/users/` is returned only
+when it lies inside the folder of the owner being looked up. The first attempt checked whether the
+*lookup root* was under `users/`, which failed because the shared library's own folder is also
+`data/users/<sha256("__shared_corpus__")>` when Firebase is on.
+
+## 70. Real Google sign-in verified locally; sign-out left the last chat on screen; dev.py orphans its servers (2026-12-17)
+
+🟢 **Real sign-in works end to end** (dev server, project `gyaan-sarthi`, a real Google account
+signed in through the browser pane):
+- `/auth/me` returned 200 with a 28-character Firebase UID; `is_admin` was `false` before the grant.
+- `document.cookie` did not contain `sarthi_session`, so the session cookie is `HttpOnly` and page
+  JavaScript (an XSS payload) cannot read it.
+- A signed-in user saw "Your library" (shared + own) and an empty history; the 3 old chats were
+  still owned by `single-user`, i.e. isolation held.
+- `grant_admin.py <uid>` (read-only) showed `admin claim: False`; `--grant` set it to `True`. Claims are
+  copied into the session cookie when it is minted, so the role takes effect only after signing in
+  again (or when the 5-day cookie expires): stateless verification trades instant role changes for
+  no per-request Firebase lookup.
+- Setting `LEGACY_ADMIN_UID` and restarting moved all 3 `single-user` chats to that UID (SQLite
+  count per owner before: `single-user|3`; after: `<uid>|3`) and they appeared in the history list.
+- A fake ID token sent to `/auth/session` returned 401, and the server log showed
+  `InvalidIdTokenError: Wrong number of segments`: a cheap check that Firebase Admin is configured
+  (a missing project ID returns 503 instead), separate from the Google popup step.
+- An early `/auth/me` 401 during the test was a race (it ran while the popup was still open); the log
+  order showed the real `POST /auth/session` → 200 came after it.
+
+🟢 **Setup pitfalls seen:** the console's JavaScript snippet (`apiKey: "…",`) had been pasted into
+`.env`, which the env loader cannot read; it became `FIREBASE_PROJECT_ID` in `.env` and four
+`NEXT_PUBLIC_FIREBASE_*` lines in `frontend/.env.local`. The downloaded service-account key was
+`-rw-r--r--` (readable by every account on the Mac) and was changed to `600`.
+
+🟢 **Sign-out left the last chat visible (cause and fix verified):**
+after sign-out the page kept showing the open conversation, its citations, and any open passage
+until a reload or "New chat". Server access had ended: the question asked right after `POST
+/auth/logout` returned 200 as a guest and was **not** saved (the newest saved exchange is from
+2026-10-24), so the browser no longer sent the cookie. Cause: the sign-out branch of the identity
+effect in `chat-workspace.tsx` cleared the history list and modes but never `conversations`,
+`activeSources`, or `passageViewer`, which can hold passages from private uploads. The fix clears
+them on the signed-in → signed-out transition only, so a guest's in-tab chat is never wiped.
+🟢 *Verified in the browser:* the server log shows `POST /auth/session` 200, then
+`GET /conversations/<id>` 200 (a saved chat opened), then `POST /auth/logout` 204; afterwards
+the page showed 0 messages, the empty welcome view, "Guest session", and `/auth/me` 401.
+
+🟢 **"Port 8000 is already occupied" after stopping the dev server: `dev.py` orphans its children.**
+`dev.py` starts uvicorn (reloader + worker, both holding the `:8000` socket) and `npm run dev`
+(vinext on `:3000`) with `start_new_session=True`, so each runs in its own process group and no
+signal aimed at `dev.py` reaches them; only its `finally:` cleanup stops them. Measured with a
+0.1 s port/PID monitor:
+
+| How `dev.py` stopped | Children | Ports |
+|---|---|---|
+| Graceful (app stop → `SIGTERM`) | all exited; logs show "■ Stopping …" for both | free 0.3 s later, when `dev.py` exited |
+| `kill -9` on `dev.py` only | all 5 survived (reloader, worker, helper, npm, vinext) | `:8000` and `:3000` still held 9 s later, with no owner left to stop them |
+
+This matches the earlier "stopped by the app 1 h 34 min ago" message followed by `preview_start`
+"reused" a still-running server. Separately, the orphaned uvicorn worker took about 8 s to exit
+after `SIGTERM` (state `U`), during which the reloader kept `:8000`, so a quick restart also fails.
+⚪ *Planned fix:* a pipe-based watchdog that stops both process groups when `dev.py` dies for any
+reason (`PR_SET_PDEATHSIG` is Linux-only, so it cannot be used on macOS).
+
+## 71. Question-first eval batch: 58 → 72 questions; Chanakya Niti is indexed as unreadable text (2026-12-17)
+
+Corpus at time of writing: **23,623 chunks, 69 documents** (local `chroma_db`, `hindi_textbook`).
+The 58-question set covered 9 of them; nine large documents had **no** questions (Upanishads 2,345
+chunks, Dharma Sastra 1,500, maha08 1,421, Manusmriti 1,030, Chanakya Niti 997, maha09 930,
+Difficulty of Being Good 560, Making India Awesome 471, Upayogi-Chikitsa 395), about 40% of the index.
+
+🟢 **Method: question first, evidence second.** §10 and §12 showed that questions written from a
+passage leak that passage's words. This batch reverses the order: 18 questions were drafted from
+what each book is known to cover, before any search; evidence was then looked up in the indexed
+chunk text. A question with no evidence was **dropped, not reshaped** to fit a passage.
+Result: **14 of 18 kept** (11 answerable, all `hard`; 3 unanswerable, all `adjacent`).
+`verify_questions.py`: **72 / 72 ok**. `check_leakage.py`: **0 of the 11 new questions leak**.
+
+| dropped draft | why |
+|---|---|
+| chan-01-hi, chan-02-en | Chanakya Niti text is unreadable (below) |
+| dhs-01-en (who is barred from a shraddha) | no passage answers it; 5 phrasings searched |
+| yt-04-en (HIIT results) | the "15 Minutes of Daily HIIT" video is about pranayama; the title is clickbait |
+
+One kept question, `yt-03-hi`, was **reworded after** seeing the evidence (the video gives no 7-day
+method; it says which diseases respond in 7 days). Its `note` says so; read its score with that in mind.
+
+🔴 **Chanakya Niti is indexed as unreadable text: 995 of 997 chunks.** `extraction_method` is
+`direct`: PyMuPDF read the PDF's text layer, which uses a legacy (non-Unicode) Hindi font, so
+`ȱवÖणु`-style characters were stored instead of Devanagari. OCR never ran, because text *looked*
+present. A scan for Latin-1/Latin-Extended characters (≥5 per chunk) found it; Dharma Sastra's 322
+hits there were a false positive (accented transliteration such as `S'ráddha`, which reads fine).
+Retrieval over this book cannot work, and no eval question can measure it until it is re-extracted
+with OCR. ⚪ *Planned:* a garble check in the indexer that falls back to OCR.
+
+🔴 **Manusmriti is partly mis-mapped by the same mechanism, but more subtly**: `तििाह` for `विवाह`,
+`िणों` for `वर्णों`. The scan above misses it (all characters are Devanagari). Two questions
+(`manu-01-hi`, `manu-02-en`) keep the damaged text as evidence, so they measure retrieval over
+degraded text on purpose. Unmeasured: how many other `direct` PDFs have this quieter form.
+
+🔴 **`check_leakage.py` already failed before this batch:** 4 hard questions added after §12 leak
+(`gita-04-hi-hard` names गीता, `hist-05-hi-hard` names अर्थशास्त्र, `arth-05-hi-hard` names कौटिल्य
+and 3 keywords, `psych-01-en-hard` repeats 4 keywords). They were flagged by stems and tokens
+that predate this change. Not fixed here.
+
+⚪ The checkers were extended for the new books: `ABSENCE_TERMS` for `unans-15..17`, and source
+stems (Upanishad, Manusmriti, Karna/Shalya Parva, Chanakya, Chetan Bhagat, …) in `check_leakage.py`.
+⚪ **Not yet run:** `evaluate.py` on the new questions. Each question costs one embedding request
+against the free-tier daily cap (§68); a 14-question subset run is the cheap first measurement.
+
+## 72. Docker images: frontend 1.64 GB ships its dev toolchain; backend carries chromadb's Kubernetes client (2026-12-17)
+
+Measured on the local `gyaan-sarthi-*:latest` images (built ~2 months earlier) with
+`docker history` (size per layer), then `du` and `pip show` inside each image.
+
+🟢 **Frontend 1.64 GB, of which the built site is ~4 MB.** `frontend/Dockerfile`'s runtime stage
+runs `COPY --from=build /app ./`, so the 1.11 GB layer carries the whole build stage:
+`node_modules` 1,051 MB vs `dist/` 4 MB. Largest: `@cloudflare` 249 MB (Wrangler/workerd, a local
+dev tool), `next` + `@next` 410 MB, plus `typescript`, `vite`, `esbuild`, `rolldown`. There is no
+`frontend/.dockerignore`, so `COPY . .` also sends local files into the build context.
+⚪ *Expected:* copying only `dist/` into a static-server runtime stage gives ~20–60 MB.
+⚪ *Unverified:* whether `next` is needed at runtime at all; the build output is Vite's `dist/`.
+
+🟢 **Backend 1.33 GB:** `pip install` layer 732 MB, Tesseract + hin/san/eng packs 120 MB,
+`python:3.12-slim` base ~160 MB. Largest packages: `kubernetes` 119 MB, `pymupdf` 114 MB,
+`onnxruntime` 59 MB, `chromadb_rust_bindings` 52 MB, `numpy` + libs 68 MB, `yt_dlp` 25 MB.
+
+🟢 **`kubernetes` is a transitive dependency we never use.** It is not in `requirements.txt`;
+`pip show` reports `Required-by: chromadb`. The one `chromadb` package serves both embedded mode
+(our `PersistentClient`) and the clustered server deployed on Kubernetes, so pip installs the
+cluster client too. ⚪ *Hypothesis:* `pip uninstall -y kubernetes` after install saves ~119 MB
+without breaking embedded Chroma; needs a rebuild plus a real query to confirm.
+
+🟢 **`onnxruntime` must stay.** An initial guess said it was unused (Chroma's default local
+embedder, while we embed with Gemini), but `pip show` reports `Required-by: chromadb, pymupdf`:
+PyMuPDF depends on it too. Lesson: "our code never imports it" is not "safe to remove";
+check `Required-by` first.
+
+⚪ Sizes are uncompressed on-disk sizes; the registry/pull size is typically about a third.
+The two images hold ~3 GB on a disk that was at 100% when measured.
+
+## 72. Legacy-font Hindi passed the page router because Python calls its glyphs "letters" (2026-12-17)
+
+🟢 **Root cause of §71's unreadable Chanakya Niti.** `text_quality.page_metrics` counts a character as
+`junk` only if it is *not* `isalnum()`. The glyphs a non-Unicode Hindi font leaks (`ȱ`, `Ē`, `µ`, `³`)
+are letters or digits to Python, and not ASCII, so they were counted as neither `junk` nor `latin`.
+Page 88 measured `deva 80.6, latin 0.0, junk 1.2`: a "clean Hindi page". `choose_method` sent
+**369 of 379** pages to `direct`. The whole-document OCR spot check (`_verify_text_layer`, §6) is
+not a backstop here: it only re-checks pages the router already trusts, against a 0.4 threshold.
+
+🟢 **Fix: a new `alien` metric**, the share of letters/digits that are neither ASCII nor Devanagari,
+required `< 3%` on the Hindi branch only. Calibrated on every PDF's Hindi `direct` pages before
+choosing the number: Manusmriti (the only other born-digital Hindi PDF) is **0.0%** on all 505 pages;
+Chanakya Niti is **12.5% minimum, 20.5% median**. Every other PDF is scanned and never reaches this
+branch. English pages are not judged by it, because accented transliteration (`S'ráddha`,
+`Bráhmaṇás`, Dharma Sastra) is legitimate. After the fix: Chanakya Niti **379 / 379 → `ocr`**.
+`tests/test_text_quality.py` pins all three cases with real corpus text.
+
+🔴 **Not yet re-indexed.** The 995 bad chunks are still in Chroma; the fix only affects the next
+extraction. Re-indexing costs about 379 OCR.space pages plus about 1,000 embeddings, which is the
+whole free-tier daily embedding cap (§68), shared with any YouTube import running the same day.
+
+🔴 **Manusmriti is still undetected, by design of this check.** Its mis-mapping stays inside the
+Devanagari block (`तििाह` for `विवाह`), so `alien` is 0.0 and 505 pages stay `direct`. The OCR spot
+check scored it 0.857 in August (§6) against a 0.4 threshold, so partial corruption passes that too.
+⚪ No automatic detector is proposed: the gap between "clean" and "partly mis-mapped" Hindi is too
+narrow to tune from one book. A per-document "force OCR" override is the honest fix.
+
+⚪ **Duplicate documents still take up retrieval slots** (same content under two names): Gita
+(`SRIMAD-BHAGAVAD-GITA.pdf` 857 chunks vs `data/…` 240: *different* counts, so not a clean
+duplicate; unexplained), Bhagya Likhne Ki Kalam 81+79, CIL 64+64, bhagya-bada-ya-karm 30+30, and two
+YouTube videos indexed under two titles (`nHW0G6y1Wyg` 16+16, `JSUsGatxlWg` 41+41). Removing a copy
+costs no quota, but the eval's `expected_sources` lists both names, so it must be edited in step.
+
+## 73. Duplicate documents: only 4 of 7 pairs are true duplicates; the Gita's full text has no file (2026-12-17)
+
+Method: every chunk carries a `content_hash`, so two copies are identical exactly when their hash
+sets are equal. Compared each `X` / `data/X` pair and each YouTube video id indexed twice
+(read-only SQLite). All copies are owned by `__shared_corpus__`, so no user's private upload is involved.
+
+| pair | chunks | shared hashes | pages (distinct, range) | file on disk |
+|---|---|---|---|---|
+| CIL.pdf | 64 / 64 | **64** (identical) | — | **neither copy** |
+| Jateen_Resume.pdf | 6 / 6 | **6** (identical) | — | **neither copy** |
+| YouTube `JSUsGatxlWg` (EN / HI title) | 41 / 41 | **41** (identical) | — | — |
+| YouTube `nHW0G6y1Wyg` (EN / HI title) | 16 / 16 | **16** (identical) | — | — |
+| Bhagya Likhne Ki Kalam | 79 / 81 | 2 | 33, p2–34 / 33, p2–34 | `data/` only |
+| bhagya-bada-ya-karm | 30 / 30 | **0** | 12, p1–12 / 12, p1–12 | `data/` only |
+| SRIMAD-BHAGAVAD-GITA (root / `data/`) | 857 / 240 | 227 | **424**, p1–428 / **116**, p1–119 | `data/` only (428 pages) |
+
+🟢 **The two Bhagya pairs are the same pages OCR'd twice.** Both copies are 100% `ocr` over identical
+page ranges, yet share 0–2 hashes: OCR output differs run to run, and one changed character changes
+the hash. So they are duplicates in content but not in bytes, and a hash-only dedupe would have
+missed them. Keeping the `data/` copy (the one with a file) loses nothing substantive.
+
+🔴 **The Gita cannot simply be deduped.** The complete extraction (424 pages) is filed under
+`SRIMAD-BHAGAVAD-GITA.pdf`, which no longer exists, so its citations hit the §63 404. The copy
+backed by the real file, `data/SRIMAD-BHAGAVAD-GITA.pdf` (428 pages), was indexed for only 116
+pages, probably an interrupted run. Deleting the root copy drops 72% of the book from retrieval;
+deleting the `data/` copy leaves only chunks whose citations cannot open. Options: re-index
+`data/` in full (~860 embeddings, about a day's cap, §68), or move the root copy's metadata
+(`source_name`, `document_id`) to the `data/` name, which costs no embeddings but has not been
+tried and touches document identity (§20, stored citations).
+
+🔴 **CIL.pdf and Jateen_Resume.pdf have no file on disk under either name**, so their citations
+404 whichever copy is kept. Separate from deduplication.
+
+⚪ **Nothing deleted yet.** Each duplicate takes top-k slots from other evidence (§22). That matters
+most for multi-passage questions, which need several distinct chunks in the top 5.
+
+## 74. Deleting a document must happen inside the API process; one file can back two names (2026-12-17)
+
+🟢 **Why an endpoint, not a script.** A script deleting from `chroma_db` would wait on the shared
+file lock (`chroma_lock.LockedCollection`), but the running API keeps its *own in-memory* vector
+index; it would keep serving deleted chunks, and its next write (an import) could persist that
+stale state, the multi-process pattern behind §52. `DELETE /documents/{source}` runs the delete in
+the API's own client.
+
+🟢 **Scope: exactly one owner, never `None`.** The route uses `_corpus_owner_id(user)`: an admin
+deletes from the shared library, anyone else only from their own uploads. Asking for a shared book
+as an ordinary user is a plain 404, so the route does not even confirm the book exists. Guests: 401.
+`/health` now marks each document `deletable` for the caller and strips the internal `owner_ids`.
+
+🔴→🟢 **`remove_document` deleted by `document_id` alone.** It *found* the id within the owner's
+scope, then deleted every chunk with that id regardless of owner. Unscoped legacy ids make a
+cross-corpus match possible. The delete now filters on `document_id` **and** `owner_id`; the
+unscoped CLI call (`app.py`) is unchanged.
+
+🟢 **Files: never for the shared library.** `resolve_data_document` strips a leading `data/`, so
+`027. Bhagya….pdf` and `data/027. Bhagya….pdf` resolve to the *same* file. Deleting the file
+with the first (duplicate) entry would have broken citations for the copy being kept (§73). A
+private upload's file is removed only when no remaining document of that user resolves to it, and
+never when there are no per-user folders (Firebase unset → `data/` itself is shared).
+
+🟢 **Verified:** 12 new tests (`tests/test_document_delete.py`); full suite 244 run, only the 5
+failures already recorded in §68. On the live dev server as a guest: 69 documents, 0 `deletable`,
+no `owner_ids` in `/health`, `DELETE` → 401, and the library shows 69 rows and 0 delete buttons.
+⚪ *Not yet seen:* the admin view (needs a real sign-in) and an actual deletion.
+
+🔴 **Editing backend files restarts the dev server's worker** (uvicorn `--reload`, the §62
+mechanism for `.env`). Three edits in this change restarted it, which stops any import running in
+it. The YouTube import begun earlier had written nothing yet (23,623 chunks before and after).
+⚪ `npx eslint` crashes inside `eslint-plugin-react` (`getFilename is not a function`) on untouched
+files too: a plugin/ESLint version mismatch that predates this change. `tsc --noEmit` passes.
+
+🟢 **First real use (admin, via the app):** the four PDF duplicates are gone and the kept copies are
+the `data/` ones (`data/CIL.pdf` 64, `data/Jateen_Resume.pdf` 6, `data/027. Bhagya…` 81,
+`data/bhagya-bada-ya-karm.pdf` 30). Index: 23,623 → **23,444** chunks, 69 → **65** documents.
+`verify_questions.py`: 72 / 72 ok afterwards.
+🔴 **Both English-titled YouTube copies are still indexed** (41 + 16 = the 57-chunk gap from the
+expected 23,387). Not a shared-id hazard: each title has its own `document_id`, so deleting one
+cannot remove the other. Not URL encoding either: the exact stored names, encoded as the app does,
+reach `remove_document` unchanged through the real route (TestClient, delete mocked). Cause
+unknown; the server log of that session was not reachable.
+
+## 75. Eval set reaches 102 questions over 34 documents (2026-12-17)
+
+Batch 4, same method as §71 (question first, evidence second), drafted from document and video
+titles plus `CIL.pdf` page 1 to learn its subject. Index at the time: 23,444 chunks, 65 documents.
+
+🟢 **30 added → 102 total**: 56 hi / 46 en; 70 factual, 11 interpretive, 21 unanswerable;
+20 easy, 61 hard. Documents covered: **16 → 34**; YouTube videos with a question: 2 → 14.
+`verify_questions.py` **102 / 102** on the first run; `check_leakage.py` flags **0 of the 25 new
+hard questions** (its 4 hard-tier leaks are the pre-existing ones from §71).
+
+🟢 **Survival: 26 of 31 answerable drafts (84%)**; 2 more were excluded because their videos are
+still indexed twice (§73). Dropped for lack of an answering passage, not reshaped:
+| draft | why |
+|---|---|
+| yt-05 (easiest milk) | "हल्का… जल्दी पचेगा" refers to "this milk" without naming the animal |
+| yt-09 (living in the present) | only the closing line matches; no method is given |
+| yt-12 (epigastric pain) | auto-captions too garbled to name a treatment (`तू रब्बा हुआ मेरे को`) |
+| yt-14 (Jwala ji) | the vlog never says what is worshipped there |
+| dhs-02 (penance for liquor) | the liquor passages are about rebirth; the penance section is only in the contents |
+Dharma Sastra has now failed question-first on 2 of 3 drafts: its 19th-century translation
+vocabulary rarely matches a modern question's words.
+
+🟢 **Three traps caught on the way.** (1) The first probe found evidence in `CIL.pdf` and
+`027. Bhagya…` copies that had since been **deleted** (§74); evidence was re-found in the kept
+`data/` copies, whose OCR text differs. (2) "calorie"/"कैलोरी" appear in 8 chunks, one of them a
+food-labelling passage naming skim milk, so a bare-word absence check would have failed
+`unans-20`; its terms are milk-specific. (3) `cil-02-en` names its own source ("Coal India"), so it
+is tiered **easy**, and "coal india" is now a leakage stem.
+
+⚪ **Tagged but not yet scored as multi-passage:** `yt-16-hi` (8 practices), `yt-19-hi` (list of
+signs), `maha17-01-en` (who fell, and why: two passages), and the multi-document `bhagya-01-hi`
+(two books). `evaluate.py` still counts one retrieved chunk as a full hit (§ batch-4 discussion);
+an evidence-recall metric is proposed, not built.
+⚪ **Not yet run:** `evaluate.py` on any of the 44 questions added today (about 44 embedding requests).
+
+## 76. First full eval of the 109-question set: question-first questions score ~16 points lower (2026-12-20)
+
+🟢 **Run:** `evaluate.py --pace 0.7` (retrieval only, `direct`, top-k 5), index 23,530 chunks / 70
+documents, output `evaluation/results_20261220_k5.json` (not committed, like the August files).
+No 429s at 0.7 s pacing. Overall: hit **0.907**, MRR **0.830**, source precision **0.795**
+(86 scored, 23 unanswerable; latency 0.51 s/question).
+
+| batch | n | hit | MRR |
+|---|---|---|---|
+| original 58 (passage-first, §10) | 44 | **0.977** | 0.907 |
+| batch 3 (question-first, §71) | 11 | **0.818** | 0.677 |
+| batch 4 (question-first, §75) | 26 | **0.808** | 0.731 |
+| new videos (`e142e10`) | 5 | 1.000 | 1.000 |
+
+🟢 **The question-first questions are ~16 points harder** on hit rate, and the original set barely
+moved from August (0.974 hard, 1.0 easy). This is the §12 leakage effect measured directly:
+removing the answer words from the question costs retrieval about one hit in six. Language split:
+hi 0.957 vs **en 0.846**; most new English questions are cross-lingual (Hindi sources).
+
+**8 misses, two kinds** (source precision in brackets):
+- *Right book, wrong page* (5): `arth-03-en-hard` (1.00), `aip-01-en` (1.00), `dhs-03-en` (0.80),
+  `gita-07-en` (0.40), `manu-02-en` (0.40). Retrieval found the document; page-level scoring
+  is strict, and an answer can sit on a neighbouring page.
+- *Wrong book* (3): `manu-01-hi` (0.00): the evidence is mis-mapped Manusmriti text (`तििाह`,
+  §71), as predicted. `upan-03-hi` (0.00): the Isha verse. `cil-01-en` (0.00): "the maximum age
+  limit for applicants" names no exam or organization, so the question itself is underspecified,
+  a dataset defect rather than a retrieval one.
+
+⚪ **Not measured:** refusals on the 23 unanswerables (needs `--generate`); `best_distance` alone
+does not separate them: unanswerable 0.247–0.497, hits 0.127–0.339, and 41 of 78 hits sit above the lowest unanswerable distance. Multi-passage questions are
+still scored as single hits.
+
+## 77. Four of the five wrong-page misses were narrow ground truth; per-book pages added (2026-12-20)
+
+🟢 **Method:** re-retrieved the five §76 wrong-page misses (5 embedding requests) and read the top 5
+chunks of each. **Rule for widening ground truth**, fixed before any edit: *a page or source is
+added only if its text answers the question on its own, judged by reading it, whatever rank
+retrieval gave it.* Each change is stored in the question's `revisions` field with the quoted
+sentence that justifies it, so the rule can be audited.
+
+| question | finding | change |
+|---|---|---|
+| `arth-03-en-hard` | **real miss**: top 5 are horse and army-pay pages, none gives the 40-day elephant month | none |
+| `aip-01-en` | p239 "Mind… becomes the cause of perception", p229 "Perceptual cognition involves… the senses and the mind" | +229, +239 |
+| `dhs-03-en` | p264–265 are the list of a student's duties to his preceptor | +264, +265 |
+| `gita-07-en` | verse 2.47 runs across p64–65; retrieval returned the p65 half | +65 |
+| `manu-02-en` | Dharma Sastra p66 states it outright: "A father should protect… a husband… a son" | + that book, p66 only |
+
+**Rejected under the same rule:** `dhs-03` p266 (says to treat the teacher's family "as he does
+towards his preceptor" without stating the duties); `aip-01` p137 and p112 (mention manas, not its
+role in perception); the Essence of Hinduism and Ancient Indian Psychology chunks for `gita-07`
+(the question was written about the Gita).
+
+🔴→🟢 **Scoring bug found while doing this:** `expected_pages` applied to *every* expected source, so
+adding page 66 for Dharma Sastra would also have counted **Manusmriti's** p66, and p362 of Dharma
+Sastra. New optional `expected_pages_by_source` gives a different book its own pages; questions
+without it score exactly as before. Same rule in `verify_questions.py` (inline, so the verifier
+stays offline). Test: `test_per_source_pages_do_not_leak_across_books`.
+
+🟢 **Re-scored with real retrieval** (4 requests): `aip-01-en` rank 4, `dhs-03-en` 1, `gita-07-en` 2,
+`manu-02-en` 1. Hit rate **0.907 → 0.953** (82 / 86). `verify_questions.py` 109 / 109.
+⚪ **Page-level scoring is coarse:** `manu-02-en`'s rank-1 chunk is p66 verse (82) on household
+duties; the answering verse (84) is rank 4. Same page, so it counts. A chunk-level check (evidence
+text inside the chunk, as `inspect_misses` did with ★) would be stricter: the evidence-recall
+metric planned next is that check.
+⚪ **Not re-checked:** whether any of the 78 *hits* are the same kind of page-level false positive.
+
+## 78. `cil-01-en` reworded to be answerable; still a real miss: "age" pulls in age-of-marriage content (2026-12-20)
+
+🟢 Old: *"What is the maximum age limit for applicants?"*, with no exam or organization named, and
+the notice's 30-year limit applies only to UR/EWS candidates. New: *"What is the upper age limit for
+general-category candidates in the 2026 Management Trainee recruitment?"* It names the post (from
+the notice heading "RECRUITMENT OF MANAGEMENT TRAINEES") and the category but **not** the
+organization, so `check_leakage.py` still flags nothing new. Marked `reworded_after_eval` in its
+`revisions`, like `yt-03-hi`.
+
+🔴 **Re-scored (1 request): still a miss, now an honest one.** No `data/CIL.pdf` chunk in the top 5:
+Ancient Indian Psychology p298 ×2, the *Right age for Marriage* video ×2, and an unreadable Chanakya
+Niti chunk (p243, §72). The word *age* dominates the query embedding; "Management Trainee" and
+"general-category" do not pull the recruitment notice up. **Not reworded again**: rephrasing until
+it hits would fit the question to the retriever (§77's rule, applied to wording).
+Hit rate unchanged at **0.953** (82 / 86). Candidates to try later on the *retriever* side: hybrid
+keyword + vector search (BM25 would match "Management Trainee" exactly), or query rewriting.
+
+## 79. Evidence recall: a chunk-level metric for multi-passage answers (2026-12-20)
+
+🟢 **What it measures.** `retrieval_hit` asks "did a right *page* come back?" and stops at the first
+one. `evidence_recall` asks "how much of the *answer* came back?": the share of a question's
+evidence sentences found inside the text of a retrieved chunk. A question may list several in an
+optional `evidence_set` (a list of practices, two halves of a story, two books); otherwise its single
+`evidence` is used, so every answerable question gets the metric. Summary adds
+`mean_evidence_recall`, `all_evidence_hit_rate`, and the same two for the multi-passage subset.
+No existing metric changes.
+
+🟢 **Validity precondition, checked before writing it:** chunk-by-chunk matching is only fair if each
+evidence sentence sits inside one chunk; a sentence split across a chunk boundary would always
+score 0. `verify_questions.py` could not see this, because it joins all of a page's chunks first.
+Checked all 86 answerable questions: **86 / 86 inside a single chunk.** The verifier now checks
+every `evidence_set` sentence and requires it inside one chunk (still 109 / 109).
+
+🟢 **Stricter than page match, on purpose:** it does not credit §77's `manu-02-en` rank-1 chunk
+(right page, verse 82, not the answering verse 84). Tests: 5 new in `tests/test_evaluate.py`,
+including that case; 17 / 17 pass.
+
+⚪ **Not yet used:** no question has an `evidence_set` yet, so `multi_passage_questions` is 0.
+Candidates tagged in §75: `yt-16-hi`, `yt-19-hi`, `maha17-01-en`, `bhagya-01-hi`; plus
+`upan-01-hi` (three boons, pp. 56/58/60) and `dhs-03-en` (pp. 264–265). Not yet run on real retrieval.
+
+## 80. BM25 ported in memory; `cil-01-en` was an HNSW miss, not an embedding miss (2026-12-20)
+
+🟢 **Ported** `bm25_index.py` from the unmerged `hybrid-search` branch (2026-09-07) as an in-memory
+index rebuilt from Chroma (commits `ce95dac`, `b957e31`). Measured on 23,530 chunks: build 5.6 s,
+search 60 ms, ~300 MB peak added (batched load; one unbatched `get()` added ~580 MB). The
+September pickle file was synced from three indexer paths, but `dedupe_report.py` also deletes
+chunks, so it could drift; rebuilding from Chroma cannot.
+🔴→🟢 **Tokenizer bug in the September code:** its Devanagari range U+0900–U+097F includes the
+danda । (U+0964), double danda ॥ (U+0965) and ॰ (U+0970), all category `Po`. `धर्म॥` and `धर्म`
+were different tokens in **13,947 / 23,530 chunks**, so the September BM25 numbers (§39 on that
+branch: hit 1.000 at weight 1.0) were measured with it. Fixed and tested.
+⚪ The first `get_index` builds while holding `chroma_db_lock` (~5 s), blocking uploads meanwhile.
+
+🔴→🟢 **§78's explanation was wrong.** It blamed the query embedding ("*age* dominates"). Brute-force
+cosine over all 23,530 stored embeddings ranks `data/CIL.pdf` p7 **first at 0.260**, and the true
+top 5 are all CIL.pdf (0.260–0.330). Chroma's HNSW (`ef_search` 100, `max_neighbors` 16,
+`ef_construction` 100) returned a best of 0.418 and no CIL chunk even in its top 30. BM25 ranks p7
+first, but the embedding had found it too; the approximate index lost it.
+
+🟢 **The index is not out of sync:** querying HNSW with each chunk's own stored embedding returns it
+in the top 10 for **23,527 / 23,530** chunks (all five CIL p7 chunks found). The loss happens only
+for real queries, which lie away from stored points.
+
+🟢 **HNSW vs exact on all 109 questions** (query vectors embedded once and cached, so both searches
+use identical vectors; top 5):
+
+| | n | mean recall@5 vs exact | all 5 found | none found |
+|---|---|---|---|---|
+| answerable | 86 | **0.974** | 82 | 1 |
+| unanswerable | 23 | **0.835** | 18 | 2 |
+
+Hit@5 on the 86 answerable: HNSW **82**, exact **83**. The only difference is `cil-01-en`; no
+question hits under HNSW and misses under exact. So index loss explains **1 of the 4** remaining
+misses; `arth-03-en-hard`, `manu-01-hi` and `upan-03-hi` miss under exact search too.
+Far-away queries suffer most: `unans-11-hi` best distance HNSW 0.475 vs exact 0.372, which
+matters to any distance threshold (the adaptive router's `ADAPTIVE_MAX_DISTANCE` is 0.45).
+⚪ Duplicate chunks (same text under two names, §73) can tie: `yt-28-en`'s recall 0.2 with equal best
+distances (0.292) may be HNSW picking other copies, not a real loss. Not checked.
+
+## 81. Hybrid vs vector eval: decision rule, fixed before the run (2026-12-20)
+
+**Setup.** `evaluate.py --top-k 5 --pace 0.7`, all 109 questions, run twice the same day on the same
+index and dataset (`8beee87` questions): `--retrieval-mode direct` (HNSW vector) and
+`--retrieval-mode hybrid` (vector top 30 + BM25 top 30, RRF weight 1.0, cut to 5). Each run embeds
+the questions itself, so the two runs may differ slightly in query vectors.
+
+**Hybrid becomes the default only if all of these hold:**
+1. On the **question-first** questions (batches 3, 4 and the new videos: 42 scored), hybrid gets at
+   least **2 more hits** than direct. One more is not enough: §80 showed exact search already gets
+   one more (`cil-01-en`), so +1 could be just the index repair.
+2. On the **original 44** scored passage-first questions, hybrid loses **at most 1 hit**.
+3. Overall MRR does not fall by more than **0.02**.
+
+Also reported, not part of the rule: source precision, evidence recall, per-language hit rate,
+latency, and which side found each hit. **Caveats, stated now:** 42 questions is a small sample (one
+question is 2.4 points); and the app answers through the adaptive/pipeline route, not `direct`, so a
+pass here justifies wiring hybrid into that route and measuring it there, not flipping a switch.
+
+🔴 **Result: hybrid fails all three conditions.** Direct reproduced the baseline (hit **0.9535**,
+82 / 86). Files: `evaluation/results_20261220_k5_direct_v2.json`, `..._hybrid.json` (not committed).
+
+| group | n | hits direct → hybrid | MRR direct → hybrid |
+|---|---|---|---|
+| original (passage-first) | 44 | 43 → **41** | 0.907 → 0.775 |
+| question-first | 42 | 39 → **37** | 0.814 → 0.667 |
+| all scored | 86 | 82 → 78 (0.907) | 0.862 → **0.723** |
+
+Source precision 0.800 → 0.651; English hit rate 0.949 → 0.872; latency 0.51 → 0.60 s. Rule 1 needed
++2 on question-first and got −2; rule 2 allowed −1 and got −2; rule 3 allowed −0.02 MRR and got −0.14.
+Ranks got worse on 26 questions and better on 4. **Hybrid is not made the default.**
+
+🟢 **Gained 1:** `cil-01-en` (BM25 rank 1, §80). **Lost 5,** two kinds:
+- *Right book, right page pushed out* (3): `ess-02-en`, `gita-05-hi-hard`, `aip-01-en`. Hybrid still
+  returns only the expected book, but BM25's same-book chunks from other pages displaced the answer page.
+- *Right book pushed out* (2): `upan-02-en` ("neti neti" matched English books; the Upanishad source is
+  Hindi) and `gita-07-en` ("attachment", "results" matched Ancient Indian Psychology and Gurcharan Das).
+
+🟢 **Why, mechanically:** with two lists at weight 1.0, RRF gives vector rank r and BM25 rank r the
+same score, so the top 5 alternates between the lists. BM25 alone is weak here (the corpus is mostly
+Hindi and most new English questions are cross-lingual), so its half of the slots displaces vector
+hits that sat at ranks 2–5. Of hybrid's 78 hits, 51 were found by both sides, 26 by vector only,
+**1** by BM25 only.
+⚪ **Not tried:** a lower BM25 weight (e.g. 0.25–0.5) or BM25 only for English-script queries. Tuning
+the weight on these same 86 questions would fit it to the eval set; a held-out split would be needed.
+
+## 82. The query planner rewrites English questions only in English, even for Hindi sources (2026-12-20)
+
+🟢 **Observed** (`generate_queries` with the real 70-document catalog; 3 Gemini text calls, no
+embeddings): `upan-02-en` got 3 rewrites, `gita-07-en` 4, `arth-03-en-hard` 2. **All 9 are English**,
+though the expected pages are Devanagari: Upanishad p275 100%, Gita p64 74%, Arthasastra p262 100%.
+Useful additions do appear: source names ("Bhagavad Gita", "Kautilya Arthasastra") and Sanskrit
+terms ("nishkama karma"). But `arth-03-en-hard`'s rewrites never infer *elephant*, the word the
+hard question deliberately hides. `QUERY_PLANNER_PROMPT` asks to *preserve* Hindi/Sanskrit terms but
+never asks for a rewrite in the sources' language, so the expanded route cannot bridge the
+cross-lingual gap that §76 found behind most English misses.
+⚪ Three questions only; rewrites are sampled from an LLM and may vary between runs. The pipeline's
+retrieval on the 109 set is still unmeasured (§24 is the old 52-question set).
+
+🟢 **The adaptive router almost never stays direct.** Applying `direct_confidence` to the 109 questions'
+top-5 probes (cached query vectors, no API calls): **100 of 109 would be expanded** (78 answerable,
+22 unanswerable). So the app's "adaptive" route is in practice the full rewrite + rerank pipeline,
+with §24's ~4.5× latency on ~92% of questions. Which of the three conditions (distance ≤ 0.45,
+margin ≥ 0.05, source concentration ≥ 0.60) rejects most questions was not checked.
+
+## 83. Rewrite pipeline vs direct eval: decision rule, fixed before the run (2026-12-20)
+
+**Question:** is the rewrite + rerank pipeline, which the app runs on ~92% of questions (§82), worth its
+cost on the 109 set? **Setup:** `evaluate.py --retrieval-mode pipeline --top-k 5`, split into three
+parts so a quota failure loses one part; stderr kept so silent fallbacks ("Query rewriting failed",
+"Gemini reranking failed") are counted, and any question that fell back is re-run. Baseline: §81's
+direct run (`results_20261220_k5_direct_v2.json`, 82 / 86, MRR 0.862).
+
+**Main metric is hit@5 (first correct chunk at rank ≤ 5)**, because the pipeline returns 5–15 chunks
+and direct returns 5. Hit over the full selection is reported, not judged.
+
+**The pipeline is worth keeping as the app's main route only if all hold:**
+1. Question-first (42 scored): hit@5 at least **+2** over direct (direct 39).
+2. Original (44 scored): hit@5 loses at most **1** (direct 43).
+3. MRR does not fall by more than **0.02** (direct 0.862).
+Otherwise the recommendation is to expand less often (tighten the router), not to tune the planner on
+these questions. Reported alongside: full-selection hit, mean chunks, latency, fallback count, and
+the adaptive composite (direct rows for the 9 confident questions, pipeline rows for the other 100).
+
+🔴 **Result: the pipeline fails rule 1.** Ran 13:43–14:02, **0 fallbacks** in all three parts (checked
+that `retrieval_pipeline`'s warnings do reach stderr: no handler is configured, so `lastResort`
+prints them). Files `evaluation/results_20261220_pipeline_part{1,2,3}.json` (not committed).
+
+| group | n | hit@5 direct / pipeline / adaptive | MRR direct / pipeline / adaptive |
+|---|---|---|---|
+| original | 44 | 43 / 43 / 43 | 0.907 / 0.900 / 0.911 |
+| question-first | 42 | 39 / **37** / 37 | 0.814 / 0.804 / 0.804 |
+| all scored | 86 | 82 / 80 / 80 | 0.862 / 0.853 / 0.859 |
+
+Rule 1 needed +2 on question-first and got **−2**; rule 2 (0 lost) and rule 3 (MRR −0.009) pass.
+**No question gained**; lost `yt-10-hi` and `aip-01-en`; ranks better on 8, worse on 11. Latency
+**0.51 s → 6.83 s (13×)**. Source precision unchanged (0.800 both). Full-selection hit 81 vs 82,
+although the pipeline returned 6.01 chunks on average against 5.
+⚪ Evidence recall 0.779 → 0.826, but over 6.01 vs 5 chunks, so it is confounded by selection size.
+⚪ Two questions is within LLM sampling noise (rewrites and reranks vary run to run); the robust
+reading is "no gain at 13× latency", not "the pipeline is worse". Answer quality and refusals on the
+23 unanswerables, where reranking might matter, were not measured (needs `--generate`).
+**Recommendation:** expand far less often (the router expands 100 / 109, §82). Not changed yet.
+
+## 84. Per-step latency: LLM calls dominate; the follow-up rewrite was hidden in `retrieval_s` (2026-12-21)
+
+🟢 **Repo-verified:** `rag_engine.ask_with_sources` started its clock before
+`_contextualize_question`, so on follow-ups the rewrite LLM call was silently counted as retrieval.
+It now has its own `contextualize_s`. `vector_retrieval_s` is also split into `embedding_s`
+(Gemini) and `vector_search_s` (Chroma), and the API adds `history_s`, `image_generation_s`,
+`save_s` and `request_total_s`. Admins see the breakdown under each live answer.
+
+🟢 **Observed** (2 live questions in the dev app, both on the expanded route):
+
+| Step | Q1 (first question) | Q2 (follow-up) |
+|---|---|---|
+| Follow-up check / rewrite | 1 ms (no LLM call) | **1.14 s** |
+| Direct probe | 640 ms | 765 ms |
+| Query planning (LLM) | 3.78 s | 4.94 s |
+| Embed queries (Gemini) | 543 ms | 587 ms |
+| Vector search (Chroma) | 126 ms | 133 ms |
+| Fuse + rerank (LLM) | 1.13 s | 3.74 s |
+| Generate answer (LLM) | 3.95 s | 10.15 s |
+| Untimed remainder | 3 ms | 4 ms |
+| **Request total** | **10.18 s** | **21.48 s** |
+
+The three LLM calls (planning, rerank, generation) take 87% of Q1 and 88% of Q2
+(93% counting Q2's rewrite call). The network embedding is ~4× the local Chroma search (Claude
+had guessed 10× before measuring).
+⚪ Two questions only; Gemini latency varies a lot between calls (generation 3.95 s vs 10.15 s).
+⚪ Had Q1 taken the direct route (§82: rare in practice), skipping planning, the expanded
+embed + search and the rerank would remove ~5.6 s of its 10.2 s, assuming generation time does
+not change with the smaller direct-route context.
+
+## 85. Hit rate 0.953 vs evidence recall 0.779: most of the gap is source-level scoring (2026-12-22)
+
+🟢 **Computed from saved files, no new run** (`results_20261220_k5_direct_v2.json`, 86 answerable,
+top 5). Every question has one evidence sentence, so evidence recall here is simply "was that
+sentence in the top 5?".
+
+| group | n | hit rate | evidence recall |
+|---|---|---|---|
+| all | 86 | 0.953 (82) | **0.779** (67) |
+| easy | 22 | 1.000 (22) | 0.909 (20) |
+| hard | 64 | 0.938 (60) | **0.734** (47) |
+| 19 easy twins / 19 hard twins | 19 / 19 | 1.000 / 0.947 | 1.000 / 0.947 |
+| `match: page` | 56 | 0.929 (52) | 0.857 (48) |
+| `match: source` | 30 | **1.000** (30) | **0.633** (19) |
+
+🟢 **15 questions hit without their evidence sentence.** 11 are `match: source` (any chunk of the right
+video or book counts as a hit), so their 30 / 30 says "right source", not "right passage". The other 4
+(`manu-02-en`, `aip-01-en`, `dhs-03-en`, `gita-07-en`) had pages added in §77 while `evidence`
+kept the original sentence, so another valid passage scores 0.
+⚪ **0.779 is therefore a lower bound on answerable context, not a 22% failure rate.** The 11
+source-level questions have not been read to see whether a retrieved chunk answers them anyway.
+
+## 86. Gemini now cites passage numbers; the server turns them into source labels (2026-12-22)
+
+🟢 **Change:** passages are numbered in the prompt (`⟦1⟧ [book.pdf · … Page 82]:`) and rule 4 asks for
+`⟦n⟧`. `resolve_numbered_citations` rewrites each number to `⟦source, locator⟧` before
+`align_answer_sources` filters the list, so stored answers, history and the frontend keep one format.
+Out-of-range numbers stay visible. Passages use `⟦n⟧`, not `[n]`, because books contain their own `[1]`.
+
+🟢 **Two problems found by measuring the index first (23,530 chunks):**
+- **5,179 of 8,702 book pages (60%) hold 2+ chunks**, so the rewritten label alone cannot say which chunk
+  was cited. The helper also returns the sources with cited passages first, and alignment takes the first
+  match. Remaining limit: if two chunks of one page are both cited, only the first is kept
+  (🔴 not small: 25% of cited chunks, fixed in §87).
+- **52 of 1,330 YouTube chunks** have an `H:MM:SS` timestamp that neither citation regex accepted, so
+  they could never become a marker. Fixed in both.
+
+🟢 **Live check, 6 questions** (`gemini-3.5-flash-lite`, direct top 5): 14 / 14 numbered citations were
+in range, one number per pair, and resolved to a source. The unanswerable question was declined. A
+"explain your previous answer in Hindi" turn, given unrelated passages on purpose, copied the earlier
+named citation instead of numbering a wrong passage. 283 tests pass, including the prompt contract test
+that had failed since `c9abb5e`.
+⚪ **Not measured:** the old prompt on the same questions, so no improvement in rate is claimed; the
+app's rewrite + rerank route; and whether each cited passage *supports* its claim (faithfulness).
+
+## 87. Numbered citations on the first 52 questions: 108 / 108 valid, after fixing dropped same-page chunks (2026-12-22)
+
+🟢 **Run:** first 52 of `questions_v2.json` (19 easy, 19 hard, 14 unanswerable), direct top 5,
+`gemini-3.5-flash-lite`, one answer each. What to count was fixed before the run. Files
+`evaluation/results_live_citations.json`, `..._live_old_prompt.json` (not committed). The key's limit is
+per minute: 4 parallel calls hit 429 after 15 new answers; one start every 4.6 s had no errors.
+
+| check | result |
+|---|---|
+| citations in range, one number per pair | 108 / 108 |
+| answered (not declined) with no citation | 0 |
+| cites an expected source / page | easy 19 / 19, hard 18 / 19 |
+| wrong refusals | 1 (`arth-03-en-hard`: the page was not retrieved, so declining is right) |
+| unanswerable flagged insufficient | 12 / 14 |
+
+🔴→🟢 **18 of 73 distinct cited chunks (25%) were missing from the returned sources**, in 13 of 52
+answers: two chunks of one page get the same label and `align_answer_sources` kept only the first.
+§86 called this a small remaining limit; it was not. The helper now returns exactly the cited passages,
+alignment keeps every current match, and neighbouring identical labels merge. Replayed on the saved raw
+answers: 0 lost, 0 uncited added. Remaining limit: when both chunks of a page are cited in *different*
+sentences, each marker shows both.
+
+🟢 **Old prompt vs new, same 19 English questions and passages:** the server could not match **9 of 26** old
+named citations to any passage (all used the label's " · " separator, which only the frontend accepts), and
+15 of 26 fitted 2+ chunks. New: 0 of 36 unmatched, and each number names one chunk.
+
+🔴 **Rule 3 is not reliable: English questions sometimes get Hindi answers.** New prompt 4 / 19
+(`hist-03-en`, `hist-03-en-hard`, `unans-10-en`, `unans-12-en`), old prompt 2 / 19 (`hist-03-en-hard`,
+`arth-03-en`). So it predates this change; one sample each is too few to say whether it got worse.
+Hindi questions: 33 / 33 answered in Hindi. Not fixed.
+
+🟢 **Both "answered" unanswerables are answered by the old prompt too.** `unans-10-en` (infant vaccines) is
+a dataset defect: `Upayogi-Chikitsa.pdf` p25 does recommend smallpox vaccination in the first year (historical
+advice, unsafe to present as current). `unans-14-en` says there is no forecast, then lists traditional rain
+omens with citations, without setting the flag.
+⚪ **Not measured:** faithfulness. A valid citation shows the passage exists, not that it supports the claim.
+
+## 88. `evaluate_answers.py`: answer evaluation split into resumable `generate` and offline `score` (2026-12-22)
+
+🟢 **Why split:** §87's 25% bug was fixed and rechecked for free because Gemini's raw text and passages
+had been saved. `generate` stores exactly those after every answer; `score` re-resolves citations with the
+current code. `evaluate.py --generate` does neither: it saves only at the end, and its `citation_accuracy`
+can never pass the 30 of 86 answerable questions without an expected page and ignores the book name.
+🟢 **Verified:** 10 offline tests (quota failure keeps saved answers, rerun resumes, settings never mix);
+live `--limit 54` skipped the 52 §87 answers and generated 2. Scores on the 52 match §87.
+⚪ `score` reports **91** citations where §87 counted **108**: neighbouring numbers that become the same page
+label are now merged into one marker. Compare runs only when both used the same counter.
+
+## 89. First faithfulness check: about 97% of claims supported, but the judge is weaker than its score (2026-12-22)
+
+🟢 **Method:** `evaluate_answers.py judge` has a second call split each saved answer into claims and name the
+passages supporting each. Code then checks that a *cited* passage is among them and that the judge's quote
+is really in the passage. 13 declined answers have no claims and are skipped.
+
+🟢 **Result** (41 of 54 saved answers, direct top 5, judge `gemini-3.5-flash-lite` with high thinking):
+**111 / 114 claims supported (0.974)**, all 111 by a passage they cite; 38 / 41 answers fully supported;
+114 / 114 judge quotes found.
+
+🟢 **Judge tested on 18 claims with known verdicts** (`evaluation/judge_controls.json`): 10 clear, then 8 subtle.
+| judge | right | missed |
+|---|---|---|
+| flash-lite, default | 16 / 18 | wrong speaker; present practice vs ideal |
+| flash-lite, high thinking | **17 / 18** | present practice vs ideal |
+| `gemini-3.8-flash` | 4 / 4 | then 503s and its free limit of 20 requests a day |
+The default judge had scored 10 / 10 on the clear claims, which hid the weakness.
+
+🔴 **Checked by hand: 26 answers, 74 claims.** Two were really not fully supported, and the judge found one:
+- **Missed:** `panc-01-hi` says the friend who found the gold predicted gems; his *companion* did. The judge
+  caught this error as a control but accepted it inside the real two-claim answer.
+- **Caught:** `arth-01-hi-hard` adds "according to his need"; the passage says only "his strength".
+- **2 false alarms:** `unans-10-en` (शीतला and चेचक both mean smallpox) and `panc-01-hi`'s first claim.
+By hand 72 / 74 (0.973): the same figure as the judge's, but **not the same claims**. Neither error was an invented
+fact or outside knowledge; both were small distortions of a passage that is correctly cited.
+
+⚪ **Limits:** same model family writes and judges; 26 answers read by one reader (Claude), not by a Hindi expert;
+mostly passage-first questions with the evidence retrieved, so this says little about failed retrieval, where
+answering from memory is likelier. Next useful run: the 55 mostly question-first questions not yet generated.
+
+## 90. All 109 questions answered and judged: faithfulness holds at 98%, the weak spots are elsewhere (2026-12-22)
+
+🟢 **Run:** the remaining 55 questions, same settings as §87-89 (direct top 5, `gemini-3.5-flash-lite`).
+Prediction written first: scores would fall, since retrieval is weaker on question-first questions (§76).
+**Wrong for faithfulness:** 342 / 348 claims supported (**0.983**), against 0.974 on the first 41 answers.
+Citations 100% valid. Current totals: `python evaluate_answers.py score`.
+
+🟢 **Read by hand: 18 of the 46 new answers, 97 claims** (every unsupported flag, the three answers citing
+unexpected places, two flagged unanswerables, 10 random):
+- `yt-07-en` (caught): "cut long hair to reduce strain on the hair shafts". The chunk **ends mid-sentence** just as
+  the speaker starts the reason, and the model completed it. A chunk boundary turned into an invented reason.
+- `mia-01-en` (**missed**): "paying *fines* to avoid penalties"; the passage says paying *money to avoid a fine*, a bribe.
+- `maha17-01-en` (caught, borderline): "Draupadi was the first to fall". The passages show her falling before
+  Sahadeva but never say "first". Inference, not clearly memory.
+- `yt-13-en` (false alarm): "passed through the tunnel" against "heading to it, and after crossing it...".
+
+🟢 **Judge over both readings (44 answers, 171 claims): caught 3 of 5 real problems, 3 false alarms.** The reading
+was weighted towards flagged answers, so this is not an unbiased error rate. No clearly invented outside fact
+was found.
+
+🟢 **Faithful is not the same as correct:** `upan-03-hi` (how to enjoy worldly things) repeats a passage on keeping
+a middle distance from dangerous things. Every claim passes, but it answers a different question: retrieval
+missed the Isha verse. Of the other two "unexpected places", `manu-01-hi` and `upan-02-en` are good answers from
+another book, so the expected-source list is too narrow there.
+
+🔴 **Weak spots worth fixing, by evidence:**
+1. **Language:** 5 of 51 English questions answered in Hindi; 0 of 58 the other way.
+2. **`insufficient_information` flag:** 3 of the 4 "answered" unanswerables (`unans-14-en`, `unans-21-hi`, `unans-22-hi`) do
+   say the information is missing, then add related facts and leave the flag false. The fourth is §87's vaccine question.
+3. **Empty answer:** Gemini once returned an empty `answer` (`unans-20-en`), which the app shows as an error. It
+   worked on retry; the app does not retry this.
+
+## 91. Answer language is now chosen in code, and the prompt change had two side effects to fix (2026-12-22)
+
+🟢 **Change:** `question_language.py` counts small grammar words ("what/is", "kya/hai", "क्या/है"), with no model call,
+and the prompt ends with one `ANSWER LANGUAGE:` line: English, Hindi or Hinglish. Rule 3 now only points to it.
+Hinglish questions get Hinglish answers; the old rule 3 asked for Hindi.
+
+🟢 **Result, same 109 questions, direct top 5, `gemini-3.5-flash-lite`, one run each:**
+
+| | old (§90) | new |
+|---|---|---|
+| answered in the question's language | 104 | **109** |
+| answered, but with no citation | 0 | 1 |
+| citations matching a passage | 337 / 337 | 265 / 265 |
+| easy / hard cite an expected place | 21/22, 59/64 | 20/22, 57/64 |
+| unanswerable flagged | 19 / 23 | 20 / 23 |
+| sentences without a citation (84 answered both times) | 18 / 242 | 11 / 201 |
+
+Also 10 / 10 new Hinglish questions, tried on the first version. The dataset itself has no Hinglish.
+
+🟢 **Side effect 1, lost citations.** Four answers in the first full run had none, with the same facts and passages. 20 repeats per
+version, on those four questions (picked because they failed, so this overstates the everyday rate):
+
+| old prompt | new | new + reminder line in the prompt | new + citations named in the answer field |
+|---|---|---|---|
+| 20 | 13 | 13 | 19, then 17 with the final wording |
+
+The guess that a reminder near the end would help was **wrong**. Changing the schema's description of `answer` did help.
+
+🟢 **Side effect 2, blank refusals.** `{"answer": "", "insufficient_information": true}`: the right decision with no sentence,
+which the app showed as an error. On four unanswerable questions: old prompt 3 / 12, new 8 / 12, final wording 0 / 12. The code now also
+writes a short message itself in that case. The old prompt had this fault too (§90, `unans-20-en`).
+
+🟢 **"Answer in Hindi" was ignored 4 times in 4** when the prompt only allowed it as an exception to the language line. Code now
+recognises such requests; 5 / 5 live after that.
+
+🟢 **Detector traps:** "is", "do", "the", "par" are spelled the same in both languages (इस, दो, थे, पर) and do not count as
+evidence against Hinglish; "karna" is करना and also Karna of the Mahabharata.
+
+🟢 **A 15-question trial showed neither side effect.** Faults that come and go need repeats, or a full run.
+
+🔴 **Open:**
+- Answers are about 14% shorter (84 answered both times). Followed up in §92.
+- `maha17-02-hi` and `cil-02-en` are now declined. Both were weak answers before.
+- Web search: only the automated test. The live call returned 429 while ordinary answers worked.
+- `results_answers.json` still holds the old answers; the new ones are in `results_answers_language_v3.json`.
+
+## 92. The language change did not hurt faithfulness, but long lists lose items (2026-12-22)
+
+🟢 **Judge on the new answers** (same judge and settings as §90, 84 answers that make claims):
+
+| | old (§90) | new |
+|---|---|---|
+| claims supported | 342 / 348 (0.983) | 321 / 323 (0.994) |
+| cited claims supported by a cited passage | 340 / 346 | 319 / 322 |
+| answers with every claim supported | 81 / 87 | 82 / 84 |
+
+Read this as **"no worse"**, not "better": one run each, a handful of claims apart, and shorter answers make fewer claims.
+
+🟢 **Read by hand: 16 answers, 66 claims** (two of the three flagged answers, six more picked by hand, most with problems in
+earlier runs, and 8 random). No problem found that the judge had missed. Its three flags:
+- `maha17-01-en` (right): Nakula "superior in his **beauty**". The passage says only "in that respect"; the word it refers to is in
+  another chunk. A chunk boundary filled in by the model again, as with `yt-07-en` in §90.
+- `upay-01-hi` (right): a remedy from passage 1 cited as passage 2. True claim, wrong citation.
+- `yt-13-en` (false alarm): the tunnel again, as in §90.
+
+🟢 Errors read in §90 that are absent this time: the invented hair-shaft reason (`yt-07-en`) and "paying fines" (`mia-01-en`).
+One run, so they may come back.
+
+🟢 **What the shorter answers left out:** 8 answers account for 65% of the cut. Six read side by side: four say mostly the same in
+fewer words, two lose content. `upay-01-hi` gives 6 cough remedies instead of 10, and `yt-04-hi` drops the red and black cows.
+
+🔴 `maha17-01-en` now opens with "the passages do not specify who fell first", then lists the falls in order. More careful than
+the old answer, less useful. The missing sentence is a retrieval problem, not a prompt one.
+
+## 93. New server (Amazon Linux 2023): Docker comes from Amazon, Compose does not (2026-12-22)
+
+The new server is x86_64 with 2 CPUs, 3.9 GB RAM and a 30 GB disk. Images built for the old ARM server will not run on it.
+
+🟢 **Amazon's packages give Docker 25.0.18, Git 2.50.1 and an old Buildx (0.12.2), but no Compose.** `docker compose` did not exist,
+and both `docker-compose.production.yml` and `deploy/release.sh` need it. Installed from Docker's GitHub releases, after matching
+each sha256 with the published one: Compose v5.8.1 and Buildx v0.39.1, in `/usr/local/lib/docker/cli-plugins`.
+
+🟢 **Docker 25 works with both.** Two throwaway containers copied the app's pattern (`depends_on` with `service_healthy`):
+
+| time | event |
+|---|---|
+| 04:44:48.7 | backend started |
+| 04:44:53.7 | backend ready |
+| 04:44:54.5 | frontend started |
+
+The frontend waited about 6 seconds for "healthy", not just "started". Test containers, images and folders were removed.
+
+🟢 The app's own images build on this server: backend 91 s (871 MB), frontend 124 s (247 MB, placeholder settings), built side by
+side without running out of memory. The backend image loaded the copied index (23,524 chunks, 69 sources) and opened a document
+from S3 through the server's role.
+
+⚪ Not tested: the whole app running together, or whether the old Buildx would have been enough.
+
+🔴 `deploy/README.md` still describes Ubuntu, the `ubuntu` user and a `.pem` key. None of these apply here.
+
+🔴 Two of my connections hung after their commands. The test's own timestamps show it took seconds, but the connection stayed open
+for minutes. Cause unknown. A fresh connection worked (3 s), so check the server from a new one before running anything again.
+
+## 94. Documents can live in a private S3 bucket (2026-12-22)
+
+🟢 With `DOCUMENTS_BUCKET` set, upload, open and delete use S3. Checked with the real API and bucket, and stand-ins for sign-in,
+embeddings and the index: another user and a guest got 404 for a private file, and a failed upload left nothing in S3.
+
+🟢 **A citation's `#page=4` survives the redirect to S3.** Checked in the built-in (Chromium) browser with a Hindi-named PDF.
+
+🟢 S3 needs `s3:ListBucket` to answer 404 for a missing file; without it the answer is 403, per AWS's documentation. The helper
+treats only 404 as missing, so a wrong permission shows up as an error, not as "document not found".
+
+🔴 Uploading a changed file under a name that is already stored reuses the **stored** file, not the new one. Local disk has
+always worked this way; S3 keeps the behaviour.
+
+🟢 Copied the 19 indexed files (618 MB); every MD5 matches the Mac copy. All 20 indexed names that have a file open from S3 as a
+guest, through 15-minute links. Three indexed names have no file anywhere, so their links give 404: `CIL.pdf`,
+`Jateen_Resume.pdf` and `the_difficulty_of_being_good_gurucharan.pdf`.
+
+🟢 Expiry applies to every request, not just the first: a later part of the 359 MB book was refused (403) once its link expired.
+⚪ So a book left open past 15 minutes may stop loading new pages in the browser. Not seen yet; reopening gives a new link.
+
+🟢 From the server, with no AWS keys saved on it, the role could save, read and delete under `shared/`, got 404 for a missing file,
+and was refused five other things (another folder in the bucket, listing buckets, the bucket policy, EC2, IAM). A container on
+the server can use the role too.
+
+🟢 Docker started by itself after a stop and start. The public IP changed, so anything pointing at the old one breaks. SSH then
+refused to connect until I confirmed the new address offered the same host keys as the old one.
+
+## 95. Deleting a document left its text inside the database file (2026-12-22)
+
+🟢 Removed `data/Jateen_Resume.pdf` (6 chunks) from the shared library. Chroma could no longer find it, but all 6 text passages I
+searched for were still readable in the raw `chroma.sqlite3` bytes. No live row held them: SQLite marks deleted space as free and
+does not erase it.
+
+🟢 `chroma vacuum --path ./chroma_db` removed them (the file shrank by 15.6 MiB). The other 23,524 chunks were identical before and
+after, and 11 of 11 sample vector searches gave the same top 5. Run it after removing private text and before copying the index.
+
+⚪ The app's own delete button has the same gap: a user's deleted text stays in the file until it is overwritten or vacuumed.
+
+## 96. The app runs on the AWS server, reachable only through a tunnel (2026-12-23)
+
+🟢 All four containers are healthy, and ports 80 and 443 are closed to the internet. As a guest through an SSH tunnel: the page and
+library load, English and Hindi questions get cited answers, and a cited PDF opens from S3. The backend used 1.4 GB of 3.8 GB.
+
+🟢 Four questions took 10 to 31 s. In the two with a breakdown, 14 to 18 s of the 16 to 20 s was Gemini (query planning, reranking,
+generation); searching the 23,524 chunks took 0.7 s including the query's embedding. A bigger server would not fix this.
+
+🟢 **Google sign-in works on this server (2026-12-25),** through the tunnel at `https://localhost:8443`: Firebase recorded the
+sign-in at 10:16:12 UTC, `POST /auth/session` returned 200 at 10:16:14, then `GET /conversations` returned 200. The account has
+the `admin` claim. The browser warns about the certificate because Caddy issues its own for `localhost`.
+
+⚪ Not tested: private uploads on this server. That needs a second, non-admin account, because an admin's uploads go to the
+shared library. The server also has no saved chats yet; the older ones are only on the Mac.
+
+## 97. The server runs OCR on every English PDF because its image has no word list (2026-12-25)
+
+🟢 `choose_method` trusts an English page only if more than 35% of its words are in `/usr/share/dict/words`. macOS ships that file;
+the backend image (`python:3.12-slim`) has an empty `/usr/share/dict`, so every page scores 0% and is sent to OCR. Nothing warns.
+
+🟢 Seen with `SystemDesignInterview.pdf` (269 pages, 264 with real text). On the Mac the text layer matches OCR with a median
+similarity of 1.00, so OCR would be skipped. On the server all 269 pages went to Tesseract at about 6.7 s each (40 s sample), about
+30 minutes. The 69 books already there are not affected: their index was copied from the Mac.
+
+🟢 **Fixed in the code, not yet on the server:** the image installs `wamerican` and the build stops if the list is missing; the app
+also logs a warning. ⚪ The image has not been built with it yet, and the 35% threshold was tuned on the Mac's list, not this one.
+
+## 98. OCR.space first, Tesseract as backup (2026-12-25)
+
+🟢 OCR.space has been the code's default since §64, but the Mac's `.env`, the server, and the settings template all said
+`tesseract`, and settings beat defaults. The server also has no OCR.space key.
+
+🟢 Switching alone would have lost pages: once one page had succeeded, a used-up daily limit (500 requests) stored every later page
+as empty text, with only a log line. Now any page OCR.space cannot read goes to Tesseract. A rejected key or used-up limit pauses
+OCR.space for an hour, and an outage pauses it for 5 minutes.
+
+🟢 Real page (page 2 of `027. Bhagya Likhne Ki Kalam - Karm.pdf`, on the Mac): OCR.space 2.1 s; with the key removed, Tesseract took
+over by itself, 1.4 s. All 362 backend tests pass.
+
+⚪ Scanned pages of private uploads now leave the server. The upload screen does not say so yet.
+
+## 99. The first "private" upload test went to the shared library: the second account is an admin too (2026-12-25)
+
+🟢 `SystemDesignInterview.pdf` was uploaded on the AWS server from a second Google account (signed in at 10:26 UTC). Firebase shows the
+`admin` claim on that account as well, so all 577 passages and the S3 file went to the shared library, as designed, and a guest sees the
+book. The site is not public: port 443 listens only on `127.0.0.1`. ⚪ Private uploads are therefore still untested on this server.
+
+🟢 The upload took 39 minutes (10:26 to 11:05 UTC): about 33 of OCR (§97), then about 5 of embedding, held back by Gemini's per-minute
+limit. It kept running after the browser's tunnel closed at about 10:53.
+
+## 100. The answer test now lets the app choose the search route (2026-12-25)
+
+🟢 `evaluate_answers.py generate` forced `direct` with 5 passages. The app chooses the route itself, and by its rules only 9 of the 109
+questions stay direct (§82). So the answer scores of §89–92 describe a route most users do not get.
+
+🟢 The default is now `adaptive` with the app's own passage count (10 direct, 5–15 expanded). Each answer saves its route and `score`
+prints the totals. The router's rules are part of the saved settings, so answers made before and after a rule change cannot mix.
+Starts are 15 s apart instead of 5: an expanded question makes three text calls against one 15-a-minute limit.
+
+🟢 **Rule 2 (margin ≥ 0.05) alone blocks 78 of 109 questions.** 87 pass rules 1 and 3 in the saved top-5 results, and 9 pass all three
+(§82). ⚪ The live router looks at 10 results, so its counts may differ. The rule is unchanged.
+
+🔴 Two tests in `tests/test_evaluate.py` reached the real Gemini embedding API when another test file was loaded first (at least 4 small
+calls). They now patch the module directly, and `tests/__init__.py` sets a fake Gemini key for every test. All 367 tests pass.
+
+⚪ No answers have been generated on the app's own route yet, so its faithfulness is still unmeasured.

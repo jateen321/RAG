@@ -2,7 +2,7 @@
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import retrieval_pipeline
 import retriever
@@ -126,7 +126,7 @@ class RetrievalPipelineTests(unittest.TestCase):
         with patch.object(retrieval_pipeline, "retrieve", return_value=direct) as retrieve:
             result = retrieval_pipeline.retrieve_adaptive_context("question", top_k=2)
 
-        retrieve.assert_called_once_with("question", top_k=2, owner_id=None)
+        retrieve.assert_called_once_with("question", top_k=2, owner_id=None, timings=ANY)
         self.assertEqual(result["route"], "direct")
         self.assertEqual(result["chunks"], direct)
         self.assertTrue(result["confidence"]["confident"])
@@ -165,7 +165,7 @@ class RetrievalPipelineTests(unittest.TestCase):
             result = retrieval_pipeline.retrieve_context("original", top_k=2)
 
         retrieve_many.assert_called_once_with(
-            ["original", "rewrite"], top_k=retrieval_pipeline.QUERY_RETRIEVAL_TOP_K
+            ["original", "rewrite"], top_k=retrieval_pipeline.QUERY_RETRIEVAL_TOP_K, timings=ANY,
         )
         self.assertEqual(result["raw_candidate_count"], 4)
         self.assertEqual(result["unique_candidate_count"], 3)
@@ -242,11 +242,14 @@ class BatchedRetrieverTests(unittest.TestCase):
             ) as embed,
             patch.object(retriever.chromadb, "PersistentClient", return_value=persistent_client),
         ):
-            results = retriever.retrieve_many(["one", "two"], top_k=1)
+            timings = {}
+            results = retriever.retrieve_many(["one", "two"], top_k=1, timings=timings)
 
         embed.assert_called_once_with(model=retriever.EMBEDDING_MODEL, contents=["one", "two"])
         self.assertEqual(results[0][0]["chunk_id"], "a1")
         self.assertEqual(results[1][0]["page"], "1:05")
+        # The network embed and the local Chroma search are timed separately.
+        self.assertEqual(set(timings), {"embedding_s", "vector_search_s"})
 
 
 if __name__ == "__main__":

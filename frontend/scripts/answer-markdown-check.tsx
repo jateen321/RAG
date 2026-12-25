@@ -30,6 +30,8 @@ A single-bracket answer cites an exact returned source [data/Ancient_Indian_Psyc
 
 A current fact from the web ⟦Web 1, Web⟧.
 
+A late point in a long video ⟦YouTube: Long lecture [abc], Timestamp 1:00:22⟧.
+
 A closing paragraph with an unclosed ** marker and a lone * asterisk.`;
 
 const html = renderToStaticMarkup(<AnswerMarkdown text={sample} sources={[
@@ -37,6 +39,7 @@ const html = renderToStaticMarkup(<AnswerMarkdown text={sample} sources={[
   { page: 214, preview: 'Book evidence', source: 'data/Ancient_Indian_Psychology.pdf' },
   { page: 83, preview: 'Book evidence', source: 'सम्पूर्ण-चाणक्य-नीति.pdf' },
   { citation_label: 'Web 1', preview: '', source: 'Example News', source_type: 'web' },
+  { page: undefined, preview: 'Video evidence', source: 'YouTube: Long lecture [abc]', source_type: 'youtube', timestamp: '1:00:22' },
 ]} />);
 
 if (!html.includes('Source 1: Ancient_Indian_Psychology.pdf') || html.includes('[[Ancient_Indian_Psychology.pdf')) {
@@ -47,5 +50,8 @@ if (!html.includes('Source 2: data/Ancient_Indian_Psychology.pdf') || html.inclu
 }
 if (!html.includes('Source 4: Example News') || html.includes('⟦Web 1, Web⟧')) {
   throw new Error('Web citation did not render as a source marker.');
+}
+if (!html.includes('Source 5: YouTube: Long lecture [abc]') || html.includes('Timestamp 1:00:22⟧')) {
+  throw new Error('Hour-long video timestamp did not render as a source marker.');
 }
 console.log(html);
