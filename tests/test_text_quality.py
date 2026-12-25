@@ -4,7 +4,9 @@ Samples are real page text from the local corpus (FINDINGS §72).
 """
 
 import unittest
+from unittest.mock import patch
 
+import text_quality
 from text_quality import choose_method, page_metrics
 
 # सम्पूर्ण-चाणक्य-नीति.pdf, page 88 text layer: Devanagari mixed with glyphs
@@ -44,6 +46,17 @@ class ChooseMethodTest(unittest.TestCase):
 
     def test_empty_page_goes_to_ocr(self):
         self.assertEqual(choose_method("   \n"), "ocr")
+
+
+
+class MissingWordListTest(unittest.TestCase):
+    def test_a_missing_word_list_is_reported(self):
+        with (
+            patch("builtins.open", side_effect=FileNotFoundError),
+            self.assertLogs("text_quality", level="WARNING") as logged,
+        ):
+            self.assertEqual(text_quality._load_english_words(), set())
+        self.assertIn("wamerican", logged.output[0])
 
 
 if __name__ == "__main__":

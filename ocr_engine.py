@@ -7,15 +7,16 @@ text_quality.choose_method() decide how to extract it:
     "direct"  → the text layer is clean → use it as-is (fast, no OCR)
     "ocr"     → no/garbled text layer → rasterize and run the selected OCR backend
 
-OCR.space (hosted API, OCR_SPACE_API_KEY) is the default backend. Tesseract is
-an optional fully local backend, and Gemini OCR is optional and uses the
-configured Gemini Developer API.
+OCR.space (hosted API, OCR_SPACE_API_KEY) is the default backend, and Tesseract
+reads any page OCR.space cannot. Tesseract can also be chosen on its own (fully
+local), and Gemini OCR is optional and uses the configured Gemini Developer API.
 """
 
 import base64
 import io
 import random
 import re
+import threading
 import time
 import difflib
 import statistics
@@ -76,6 +77,11 @@ class _PermanentOCRError(RuntimeError):
     Retrying these only burns backoff time: a rejected key was retried four
     times (~16 s) before this existed.
     """
+
+
+class _OCRAccountError(_PermanentOCRError):
+    """The key is missing or rejected, or the daily limit is used up, so every
+    other page would fail in the same way."""
 
 
 def _with_retry(fn, what: str):
@@ -145,7 +151,7 @@ def _ocr_with_ocr_space(png: bytes) -> str:
     are permanent; timeouts, server errors and 429s are retried.
     """
     if not OCR_SPACE_API_KEY:
-        raise _PermanentOCRError(
+        raise _OCRAccountError(
             "OCR_BACKEND is 'ocr_space' but OCR_SPACE_API_KEY is not set."
         )
     image, mime = _fit_for_ocr_space(png)
@@ -164,7 +170,7 @@ def _ocr_with_ocr_space(png: bytes) -> str:
         )
         if response.status_code in (401, 403):
             # Bad key, or the free plan's daily request limit: retrying cannot help.
-            raise _PermanentOCRError(
+            raise _OCRAccountError(
                 f"OCR.space rejected the request (HTTP {response.status_code}): "
                 f"{response.text[:200].strip()}. Check OCR_SPACE_API_KEY and your "
                 "plan's request limits."
@@ -188,6 +194,43 @@ def _ocr_with_ocr_space(png: bytes) -> str:
     text = _with_retry(_call, "OCR.space OCR")
     # OCR.space uses Windows line endings; keep the rest of the pipeline on "\n".
     return text.replace("\r\n", "\n").strip()
+
+
+_ACCOUNT_PAUSE_S = 60 * 60
+_OUTAGE_PAUSE_S = 5 * 60
+_ocr_space_paused_until = 0.0
+# Tesseract is CPU- and memory-heavy, and OCR.space's workers would otherwise
+# all start one at the same moment on a small server.
+_backup_lock = threading.Lock()
+
+
+def _ocr_space_then_tesseract(png: bytes) -> str:
+    """Read a page with OCR.space, or with Tesseract when OCR.space cannot.
+
+    Without a backup, running out of the free daily limit halfway through a
+    book stored every remaining page as empty text. OCR.space is then left alone
+    for a while, because asking again for each page only wastes time.
+    """
+    global _ocr_space_paused_until
+    reason = "paused after an earlier failure"
+    if time.monotonic() >= _ocr_space_paused_until:
+        try:
+            return _ocr_with_ocr_space(png)
+        except Exception as exc:                     # noqa: BLE001
+            reason = str(exc)
+            pause = 0
+            if isinstance(exc, _OCRAccountError):
+                pause = _ACCOUNT_PAUSE_S
+            elif not isinstance(exc, _PermanentOCRError):
+                pause = _OUTAGE_PAUSE_S  # every retry failed
+            if pause:
+                _ocr_space_paused_until = time.monotonic() + pause
+            console.print(f"   [yellow]⚠ {reason} Using Tesseract instead.[/yellow]")
+    try:
+        with _backup_lock:
+            return _ocr_with_tesseract(png)
+    except Exception as exc:                         # noqa: BLE001
+        raise RuntimeError(f"OCR.space: {reason}; Tesseract: {exc}") from exc
 
 
 _gemini_client = None
@@ -258,7 +301,7 @@ def _ocr_with_gemini(png: bytes) -> str:
 
 
 _OCR_BACKENDS = {
-    "ocr_space": _ocr_with_ocr_space,
+    "ocr_space": _ocr_space_then_tesseract,
     "tesseract": _ocr_with_tesseract,
     "gemini": _ocr_with_gemini,
 }

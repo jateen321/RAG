@@ -2781,4 +2781,19 @@ the backend image (`python:3.12-slim`) has an empty `/usr/share/dict`, so every 
 similarity of 1.00, so OCR would be skipped. On the server all 269 pages went to Tesseract at about 6.7 s each (40 s sample), about
 30 minutes. The 69 books already there are not affected: their index was copied from the Mac.
 
-⚪ Planned fix: install a word list in the image, warn when it is missing, and add a test. Not done yet.
+🟢 **Fixed in the code, not yet on the server:** the image installs `wamerican` and the build stops if the list is missing; the app
+also logs a warning. ⚪ The image has not been built with it yet, and the 35% threshold was tuned on the Mac's list, not this one.
+
+## 98. OCR.space first, Tesseract as backup (2026-12-25)
+
+🟢 OCR.space has been the code's default since §64, but the Mac's `.env`, the server, and the settings template all said
+`tesseract`, and settings beat defaults. The server also has no OCR.space key.
+
+🟢 Switching alone would have lost pages: once one page had succeeded, a used-up daily limit (500 requests) stored every later page
+as empty text, with only a log line. Now any page OCR.space cannot read goes to Tesseract. A rejected key or used-up limit pauses
+OCR.space for an hour, and an outage pauses it for 5 minutes.
+
+🟢 Real page (page 2 of `027. Bhagya Likhne Ki Kalam - Karm.pdf`, on the Mac): OCR.space 2.1 s; with the key removed, Tesseract took
+over by itself, 1.4 s. All 362 backend tests pass.
+
+⚪ Scanned pages of private uploads now leave the server. The upload screen does not say so yet.

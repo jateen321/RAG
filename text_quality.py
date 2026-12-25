@@ -20,7 +20,10 @@ The signals (see page_metrics):
 
 from __future__ import annotations  # 3.9-safe: makes annotations lazy strings
 
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 
 # ── Decision thresholds (tunable) ────────────────────────────────────
 MIN_DEVA_PCT    = 30   # ≥ this % Devanagari → accept as real Hindi
@@ -39,13 +42,18 @@ _DEVA_LO, _DEVA_HI = "ऀ", "ॿ"
 
 def _load_english_words() -> set:
     """Load real English words for the 'real-word' check.
-    Returns an empty set if no system wordlist exists (e.g. some Linux images)."""
+    Returns an empty set if no system wordlist exists. Every English page then
+    scores 0% real words and is sent to OCR: correct, but far slower."""
     for path in ("/usr/share/dict/words", "/usr/dict/words"):
         try:
             with open(path) as f:
                 return {w.strip().lower() for w in f if len(w.strip()) > 1}
         except FileNotFoundError:
             continue
+    logger.warning(
+        "No English word list in /usr/share/dict: every English PDF page will be "
+        "sent to OCR. On Debian/Ubuntu, install the 'wamerican' package."
+    )
     return set()
 
 

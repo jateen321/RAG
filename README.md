@@ -11,10 +11,12 @@ into a generated study visual.
 
 Uses **Google Gemini** for query planning, embeddings, reranking, and answers.
 PDF pages with clean text layers are read directly; scanned or garbled pages use
-local **Tesseract OCR** by default, with optional **Gemini multimodal OCR**. No
+the hosted **OCR.space** API, with local **Tesseract** as the backup and optional
+**Gemini multimodal OCR**. No
 LangChain — the pipeline is hand-rolled.
 
-ChromaDB and default OCR run locally. Gemini model calls use the Gemini Developer
+ChromaDB runs locally. Scanned pages, including those of private uploads, are sent
+to OCR.space unless `OCR_BACKEND=tesseract`. Gemini model calls use the Gemini Developer
 API key and are subject to its current quotas and billing settings.
 
 ## README index
@@ -63,14 +65,16 @@ API key and are subject to its current quotas and billing settings.
 
 ### 1. Choose an OCR backend
 
-The default is Tesseract, a local binary. Install it with Hindi/Sanskrit
-language data:
+The default is OCR.space: set `OCR_SPACE_API_KEY`. The free plan allows 500
+requests a day. Pages it cannot read (limit reached, outage, bad image) go to
+Tesseract, a local binary, so install that too, with Hindi/Sanskrit language data:
 
 ```bash
 brew install tesseract tesseract-lang
 ```
 
-> 🐧 On Debian/Ubuntu: `sudo apt install tesseract-ocr tesseract-ocr-hin tesseract-ocr-san`
+> 🐧 On Debian/Ubuntu: `sudo apt install tesseract-ocr tesseract-ocr-hin tesseract-ocr-san wamerican`
+> (`wamerican` is the word list used to recognise clean English pages)
 >
 > Gemini OCR uses the same Gemini Developer API key as answer generation; it
 > needs no separate OCR binary or hosted OCR credentials.
@@ -709,8 +713,8 @@ in `.env` as shown in `.env.example`:
 | `MIN_CONTEXT_CHUNKS` | 5 | Minimum passages selected for a normal app question |
 | `MAX_CONTEXT_CHUNKS` | 15 | Maximum passages selected for a normal app question |
 | `NEAR_DUPLICATE_OVERLAP` | 0.85 | Three-word-shingle containment threshold for near-copy removal |
-| `OCR_BACKEND` | `tesseract` | OCR implementation: local `tesseract` or Gemini `gemini` |
-| `OCR_MAX_WORKERS` | backend-specific | Concurrent OCR calls/processes; defaults to one for Gemini or up to four for Tesseract |
+| `OCR_BACKEND` | `ocr_space` | `ocr_space` (Tesseract as backup), local `tesseract` only, or `gemini` |
+| `OCR_MAX_WORKERS` | backend-specific | Concurrent OCR calls/processes; defaults to two for OCR.space, one for Gemini, or up to four for Tesseract |
 | `PDF_DPI` | 300 | Resolution used when rasterizing pages for any OCR backend |
 | `TESSERACT_LANG` | `eng+hin+san` | OCR languages (English + Hindi + Sanskrit) |
 | `LAYER_CHECK_SAMPLE` | 3 | Pages OCR'd per document to spot-check the text layer |

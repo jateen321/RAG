@@ -149,5 +149,60 @@ class ErrorClassificationTests(OcrSpaceTestCase):
         self.assertEqual(post.call_count, 1)
 
 
+class TesseractBackupTests(OcrSpaceTestCase):
+    """OCR.space first; Tesseract for any page it cannot do, so none is lost."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(ocr_engine, "_ocr_space_paused_until", 0.0))
+        self.local = self.enterContext(
+            patch.object(ocr_engine, "_ocr_with_tesseract", return_value="local text")
+        )
+
+    def read(self):
+        return ocr_engine._OCR_BACKENDS["ocr_space"](_png())
+
+    def test_tesseract_is_not_used_when_ocr_space_works(self):
+        with patch.object(ocr_engine.httpx, "post", return_value=_ok("ठीक")):
+            self.assertEqual(self.read(), "ठीक")
+        self.local.assert_not_called()
+
+    def test_daily_limit_mid_book_loses_no_page_and_stops_asking(self):
+        limit = _reply(403, text="You may only perform this action upto maximum 500 number of times")
+        with patch.object(ocr_engine.httpx, "post",
+                          side_effect=[_ok("page one"), limit]) as post:
+            pages = [self.read() for _ in range(4)]
+        self.assertEqual(pages, ["page one", "local text", "local text", "local text"])
+        self.assertEqual(post.call_count, 2)  # pages 3 and 4 never call it
+
+    def test_missing_key_uses_tesseract(self):
+        with patch.object(ocr_engine, "OCR_SPACE_API_KEY", ""):
+            self.assertEqual(self.read(), "local text")
+
+    def test_outage_pauses_ocr_space_then_tries_it_again(self):
+        now = self.enterContext(patch.object(ocr_engine.time, "monotonic", return_value=1000.0))
+        with patch.object(ocr_engine.httpx, "post", return_value=_reply(503, text="busy")) as post:
+            self.assertEqual(self.read(), "local text")
+            self.assertEqual(self.read(), "local text")
+        self.assertEqual(post.call_count, ocr_engine.OCR_MAX_ATTEMPTS)
+        now.return_value += ocr_engine._OUTAGE_PAUSE_S + 1
+        with patch.object(ocr_engine.httpx, "post", return_value=_ok("ठीक")):
+            self.assertEqual(self.read(), "ठीक")
+
+    def test_one_bad_page_does_not_pause_ocr_space(self):
+        bad = _reply(body={"ParsedResults": [], "OCRExitCode": 4,
+                           "IsErroredOnProcessing": True, "ErrorMessage": ["bad image"]})
+        with patch.object(ocr_engine.httpx, "post", side_effect=[bad, _ok("ठीक")]):
+            self.assertEqual([self.read(), self.read()], ["local text", "ठीक"])
+
+    def test_both_failing_reports_both_reasons(self):
+        self.local.side_effect = OSError("tesseract is not installed")
+        with (
+            patch.object(ocr_engine.httpx, "post", return_value=_reply(403, text="limit")),
+            self.assertRaisesRegex(RuntimeError, "OCR.space.*limit.*Tesseract.*not installed"),
+        ):
+            self.read()
+
+
 if __name__ == "__main__":
     unittest.main()

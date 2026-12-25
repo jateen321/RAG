@@ -10,7 +10,11 @@ RUN apt-get update \
         tesseract-ocr-eng \
         tesseract-ocr-hin \
         tesseract-ocr-san \
-    && rm -rf /var/lib/apt/lists/*
+        wamerican \
+    && rm -rf /var/lib/apt/lists/* \
+    # text_quality.py needs this list to recognise real English. Without it,
+    # every English PDF page goes to OCR, so stop the build if it is missing.
+    && test "$(wc -l < /usr/share/dict/words)" -gt 50000
 
 WORKDIR /app
 COPY requirements.txt ./
