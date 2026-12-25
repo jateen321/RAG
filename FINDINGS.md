@@ -2806,3 +2806,20 @@ book. The site is not public: port 443 listens only on `127.0.0.1`. ⚪ Private 
 
 🟢 The upload took 39 minutes (10:26 to 11:05 UTC): about 33 of OCR (§97), then about 5 of embedding, held back by Gemini's per-minute
 limit. It kept running after the browser's tunnel closed at about 10:53.
+
+## 100. The answer test now lets the app choose the search route (2026-12-25)
+
+🟢 `evaluate_answers.py generate` forced `direct` with 5 passages. The app chooses the route itself, and by its rules only 9 of the 109
+questions stay direct (§82). So the answer scores of §89–92 describe a route most users do not get.
+
+🟢 The default is now `adaptive` with the app's own passage count (10 direct, 5–15 expanded). Each answer saves its route and `score`
+prints the totals. The router's rules are part of the saved settings, so answers made before and after a rule change cannot mix.
+Starts are 15 s apart instead of 5: an expanded question makes three text calls against one 15-a-minute limit.
+
+🟢 **Rule 2 (margin ≥ 0.05) alone blocks 78 of 109 questions.** 87 pass rules 1 and 3 in the saved top-5 results, and 9 pass all three
+(§82). ⚪ The live router looks at 10 results, so its counts may differ. The rule is unchanged.
+
+🔴 Two tests in `tests/test_evaluate.py` reached the real Gemini embedding API when another test file was loaded first (at least 4 small
+calls). They now patch the module directly, and `tests/__init__.py` sets a fake Gemini key for every test. All 367 tests pass.
+
+⚪ No answers have been generated on the app's own route yet, so its faithfulness is still unmeasured.

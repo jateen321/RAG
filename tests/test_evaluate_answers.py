@@ -87,6 +87,52 @@ class GenerateTests(unittest.TestCase):
         self.assertEqual(asked, ["Question 1, reworded?"])
 
 
+class RouteTests(unittest.TestCase):
+    """The test must search the way the app does, unless told otherwise."""
+
+    def run_main(self, *arguments):
+        with patch.object(EA.sys, "argv", ["evaluate_answers.py", "generate", *arguments]), \
+                patch.object(EA, "load_dataset", return_value=[question(1)]), \
+                patch.object(EA, "generate", return_value=True) as generate:
+            self.assertEqual(EA.main(), 0)
+        _, _, settings, pace = generate.call_args.args
+        return settings, pace
+
+    def test_by_default_the_app_chooses_route_and_passage_count(self):
+        settings, pace = self.run_main()
+        self.assertEqual(settings["retrieval_mode"], "adaptive")
+        self.assertIsNone(settings["top_k"])
+        self.assertLessEqual(3 * 60 / pace, 15)  # three requests a question, 15 a minute
+
+    def test_a_forced_route_keeps_the_settings_of_earlier_runs(self):
+        settings, pace = self.run_main("--retrieval-mode", "direct")
+        self.assertEqual(set(settings), {"model", "prompt", "top_k", "retrieval_mode"})
+        self.assertEqual((settings["top_k"], settings["retrieval_mode"], pace), (5, "direct", 5))
+
+    def test_explicit_count_and_pace_win(self):
+        settings, pace = self.run_main("--top-k", "7", "--pace", "2")
+        self.assertEqual((settings["top_k"], pace), (7, 2))
+
+    def test_changing_a_router_rule_changes_the_settings(self):
+        before = EA.current_settings(None, "adaptive")
+        with patch("config.ADAPTIVE_MIN_MARGIN", 0.0):
+            self.assertNotEqual(EA.current_settings(None, "adaptive"), before)
+
+    def test_the_route_taken_is_saved_and_reported(self):
+        passages = row("", "")["passages"]
+        reply = {"raw_answer": "Fact ⟦1⟧.", "insufficient_information": False}
+        with patch.object(EA, "_retrieve_result",
+                          return_value={"chunks": passages, "route": "expanded"}) as search, \
+                patch.object(rag_engine, "ask_with_sources", return_value=reply):
+            saved = EA.answer_question("Question 1?", None, "adaptive")
+        search.assert_called_once_with("Question 1?", None, "adaptive")
+        self.assertEqual(saved["route"], "expanded")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            EA.print_report(EA.score([question(1)], {"q1": saved}))
+        self.assertIn("Search route: expanded 1", output.getvalue())
+
+
 class ParallelRunTests(unittest.TestCase):
     def test_all_results_are_saved_with_several_workers(self):
         items = [{"id": f"q{n}"} for n in range(20)]

@@ -13,6 +13,9 @@ saved. It stores Gemini's untouched text and the passages it was shown, so
 second model whether the passages support each claim (see faithfulness.py), and is
 resumable in the same way. ``judge --controls`` tests the judge itself, on claims
 whose right verdict is known.
+
+The app chooses the search route for each question, as it does for real users.
+``--retrieval-mode`` forces one route instead, to compare them.
 """
 
 from __future__ import annotations
@@ -48,6 +51,12 @@ CONTROLS = DEFAULT_ANSWERS.with_name("judge_controls.json")
 # The free limit is 15 requests a minute. 4.6 s (13 a minute) still hit it now and
 # then, because retries count too (FINDINGS §90).
 DEFAULT_PACE_S = 5.0
+# Rewriting, reranking and answering share that limit: three requests a question.
+EXPANDED_PACE_S = 15.0
+# The app's own route and passage count, unless a command asks for another.
+DEFAULT_RETRIEVAL_MODE = "adaptive"
+# Routes forced for a comparison keep the count used in earlier runs.
+_FORCED_TOP_K = 5
 # Replies can take far longer than the pace; waiting for several keeps up with it.
 _WORKERS = 4
 # One failure can be a malformed reply; two in a row is almost always the quota.
@@ -72,7 +81,43 @@ def _save_answers(path: Path, answers: dict[str, dict]) -> None:
     temporary.replace(path)
 
 
-def current_settings(top_k: int, retrieval_mode: str) -> dict:
+def generate_options(
+    retrieval_mode: str, top_k: int | None, pace_s: float | None,
+) -> tuple[int | None, float]:
+    """Fill in the passage count and pace that suit the search route.
+
+    A count of None lets the app decide, which only its own routes can do.
+    """
+    may_expand = retrieval_mode in ("adaptive", "pipeline")
+    if top_k is None and not may_expand:
+        top_k = _FORCED_TOP_K
+    if pace_s is None:
+        pace_s = EXPANDED_PACE_S if may_expand else DEFAULT_PACE_S
+    return top_k, pace_s
+
+
+def _route_settings(retrieval_mode: str) -> dict:
+    """What decides the app's route and its passages; empty for forced simple routes."""
+    if retrieval_mode not in ("adaptive", "pipeline"):
+        return {}
+    import config
+    import retrieval_pipeline
+
+    names = [
+        "RERANK_MODEL", "TOP_K", "MIN_CONTEXT_CHUNKS", "MAX_CONTEXT_CHUNKS",
+        "QUERY_RETRIEVAL_TOP_K", "QUERY_REWRITE_ENABLED", "QUERY_REWRITE_MAX_QUERIES",
+        "RERANK_ENABLED", "RERANK_CANDIDATE_LIMIT",
+    ]
+    if retrieval_mode == "adaptive":
+        names += [name for name in dir(config) if name.startswith("ADAPTIVE_")]
+    prompts = retrieval_pipeline.QUERY_PLANNER_PROMPT + retrieval_pipeline.RERANK_PROMPT
+    return {"route": {
+        **{name: getattr(config, name) for name in names},
+        "prompts": hashlib.sha256(prompts.encode()).hexdigest()[:12],
+    }}
+
+
+def current_settings(top_k: int | None, retrieval_mode: str) -> dict:
     """What an answer depends on. Answers from different settings must not mix."""
     import rag_engine
 
@@ -89,10 +134,11 @@ def current_settings(top_k: int, retrieval_mode: str) -> dict:
         "prompt": hashlib.sha256(prompt.encode()).hexdigest()[:12],
         "top_k": top_k,
         "retrieval_mode": retrieval_mode,
+        **_route_settings(retrieval_mode),
     }
 
 
-def answer_question(question: str, top_k: int, retrieval_mode: str) -> dict:
+def answer_question(question: str, top_k: int | None, retrieval_mode: str) -> dict:
     """Retrieve and answer one question, keeping what a later score needs."""
     import rag_engine
 
@@ -104,6 +150,7 @@ def answer_question(question: str, top_k: int, retrieval_mode: str) -> dict:
         "question": question,
         "raw": result["raw_answer"],
         "insufficient": result["insufficient_information"],
+        "route": retrieval.get("route", retrieval_mode),
         "passages": [
             {field: chunk.get(field) for field in _PASSAGE_FIELDS}
             for chunk in retrieval["chunks"]
@@ -335,6 +382,8 @@ def score(questions: list[dict], answers: dict[str, dict]) -> dict:
             counts["not_generated"] += 1
             continue
         counts["scored"] += 1
+        # Older files did not save the route each answer took.
+        counts[f"route_{row.get('route', 'not recorded')}"] += 1
         passages = row["passages"]
         text, cited = resolve_numbered_citations(row["raw"], passages)
         shown = align_answer_sources(text, cited or passages, passages)
@@ -386,7 +435,10 @@ def print_report(report: dict) -> None:
         share = f"{part / whole:.3f}" if whole else "n/a"
         print(f"  {label:<44} {part:>4} / {whole:<4} {share}")
 
-    print(f"Scored {counts['scored']} answers; {counts['not_generated']} not generated yet\n")
+    print(f"Scored {counts['scored']} answers; {counts['not_generated']} not generated yet")
+    routes = {name[6:]: n for name, n in counts.items() if name.startswith("route_")}
+    print("Search route: " + (", ".join(f"{k} {n}" for k, n in sorted(routes.items())) or "n/a"))
+    print()
     line("citations that match a passage", counts["valid_citations"], counts["citations"])
     for tier in ("easy", "hard"):
         line(f"{tier}: cites an expected source or page",
@@ -413,17 +465,22 @@ def main() -> int:
         command.add_argument("--limit", type=int, help="Only the first N questions.")
         command.add_argument("--answers", type=Path, default=DEFAULT_ANSWERS)
         command.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
-    make.add_argument("--top-k", type=int, default=5)
-    make.add_argument("--retrieval-mode", default="direct",
-                      choices=("direct", "hybrid", "pipeline", "adaptive"))
+    make.add_argument("--top-k", type=int,
+                      help="Passages per question (default: the app's own choice).")
+    make.add_argument("--retrieval-mode", default=DEFAULT_RETRIEVAL_MODE,
+                      choices=("direct", "hybrid", "pipeline", "adaptive"),
+                      help="adaptive lets the app choose, as for real users; the others "
+                           "force one route (default: %(default)s).")
     check.add_argument("--judge-model", default=JUDGE_MODEL)
     check.add_argument("--thinking", choices=("low", "medium", "high"), default=JUDGE_THINKING,
                        help="How long the judge thinks (default: %(default)s).")
     check.add_argument("--controls", action="store_true",
                        help="Test the judge on claims with known verdicts instead.")
-    for command in (make, check):
-        command.add_argument("--pace", type=float, default=DEFAULT_PACE_S,
-                             help="Seconds between starts (default: %(default)s).")
+    make.add_argument("--pace", type=float,
+                      help=f"Seconds between starts (default: {EXPANDED_PACE_S:g} when the "
+                           f"app may rewrite and rerank, else {DEFAULT_PACE_S:g}).")
+    check.add_argument("--pace", type=float, default=DEFAULT_PACE_S,
+                       help="Seconds between starts (default: %(default)s).")
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
@@ -449,9 +506,9 @@ def main() -> int:
             print()
             report(items, load_answers(path))
             return 0 if complete else 1
+        top_k, pace = generate_options(args.retrieval_mode, args.top_k, args.pace)
         complete = generate(
-            questions, args.answers,
-            current_settings(args.top_k, args.retrieval_mode), args.pace,
+            questions, args.answers, current_settings(top_k, args.retrieval_mode), pace,
         )
     except ValueError as exc:
         parser.error(str(exc))

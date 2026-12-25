@@ -551,8 +551,10 @@ python evaluate_answers.py judge --controls      # test the judge itself on know
 
 `generate` skips saved answers, so after a quota error run the same command again (wait a
 minute for a per-minute limit, or change the key for a daily one). Leave out `--limit` for
-the whole dataset. Answers made with another model, prompt or retrieval setting need their
-own `--answers` file. `score` re-resolves citations from Gemini's original text, so it also
+the whole dataset. The app chooses the search route for each question, as it does for real
+users, and `score` prints how many took each route; `--retrieval-mode direct` forces one for a
+comparison. An expanded question makes three text calls, so starts are 15 seconds apart.
+Answers made with another model, prompt or retrieval setting need their own `--answers` file. `score` re-resolves citations from Gemini's original text, so it also
 tests changes to the citation code. Prefer it to `evaluate.py --generate`, which saves only
 at the end and whose `citation_accuracy` cannot pass questions without an expected page.
 

@@ -11,18 +11,19 @@ import types
 import unittest
 from unittest.mock import patch
 
-_fake = types.ModuleType("retriever")
+import evaluate as E
+
 _STORE: dict[str, list[dict]] = {}
-_fake.retrieve = lambda q, top_k=None: _STORE.get(q, [])[:top_k]
-_previous_retriever = sys.modules.get("retriever")
-sys.modules["retriever"] = _fake
-try:
-    import evaluate as E  # noqa: E402
-finally:
-    if _previous_retriever is None:
-        sys.modules.pop("retriever", None)
-    else:
-        sys.modules["retriever"] = _previous_retriever
+# Patched on the module, so it works even if another test imported evaluate first.
+_offline = patch.object(E, "retrieve", lambda q, top_k=None: _STORE.get(q, [])[:top_k])
+
+
+def setUpModule():
+    _offline.start()
+
+
+def tearDownModule():
+    _offline.stop()
 
 
 def chunk(source, page, distance=0.2):
