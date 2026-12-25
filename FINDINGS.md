@@ -2771,3 +2771,14 @@ the `admin` claim. The browser warns about the certificate because Caddy issues 
 
 ⚪ Not tested: private uploads on this server. That needs a second, non-admin account, because an admin's uploads go to the
 shared library. The server also has no saved chats yet; the older ones are only on the Mac.
+
+## 97. The server runs OCR on every English PDF because its image has no word list (2026-12-25)
+
+🟢 `choose_method` trusts an English page only if more than 35% of its words are in `/usr/share/dict/words`. macOS ships that file;
+the backend image (`python:3.12-slim`) has an empty `/usr/share/dict`, so every page scores 0% and is sent to OCR. Nothing warns.
+
+🟢 Seen with `SystemDesignInterview.pdf` (269 pages, 264 with real text). On the Mac the text layer matches OCR with a median
+similarity of 1.00, so OCR would be skipped. On the server all 269 pages went to Tesseract at about 6.7 s each (40 s sample), about
+30 minutes. The 69 books already there are not affected: their index was copied from the Mac.
+
+⚪ Planned fix: install a word list in the image, warn when it is missing, and add a test. Not done yet.
