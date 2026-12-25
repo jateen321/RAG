@@ -2797,3 +2797,12 @@ OCR.space for an hour, and an outage pauses it for 5 minutes.
 over by itself, 1.4 s. All 362 backend tests pass.
 
 ⚪ Scanned pages of private uploads now leave the server. The upload screen does not say so yet.
+
+## 99. The first "private" upload test went to the shared library: the second account is an admin too (2026-12-25)
+
+🟢 `SystemDesignInterview.pdf` was uploaded on the AWS server from a second Google account (signed in at 10:26 UTC). Firebase shows the
+`admin` claim on that account as well, so all 577 passages and the S3 file went to the shared library, as designed, and a guest sees the
+book. The site is not public: port 443 listens only on `127.0.0.1`. ⚪ Private uploads are therefore still untested on this server.
+
+🟢 The upload took 39 minutes (10:26 to 11:05 UTC): about 33 of OCR (§97), then about 5 of embedding, held back by Gemini's per-minute
+limit. It kept running after the browser's tunnel closed at about 10:53.
