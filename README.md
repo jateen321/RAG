@@ -38,7 +38,8 @@ API key and are subject to its current quotas and billing settings.
 ## ✨ What You Can Demonstrate
 
 - **Evidence-grounded chat** in English, Hindi, or mixed language, with source
-  citations that open the original page, passage, or YouTube timestamp.
+  citations that open the original page, passage, or YouTube timestamp. Code detects
+  the question's language (English, Hindi, or Hinglish) and asks Gemini to answer in it.
 - **Adaptive ingestion** for PDF, TXT, Markdown, individual YouTube videos, and
   playlists, with OCR only where a PDF's text layer is missing or unreliable.
 - **Multimodal questions** that combine a written prompt with PNG, JPEG, or WebP
@@ -248,6 +249,7 @@ it is the authoritative interface when this summary and the code ever disagree.
 | `GET` | `/` | Service info |
 | `GET` | `/health` | Liveness and the single shared corpus statistics |
 | `GET` | `/documents/{source_path}` | Open a shared source, or one of the signed-in user's own sources |
+| `DELETE` | `/documents/{source_name}` | Remove one source from the caller's own library (administrators: the shared one) |
 | `GET` | `/passages/{chunk_id}` | Fetch a passage from the single shared corpus |
 | `GET` | `/passages/resolve-legacy` | Resolve an older citation in the single shared corpus |
 | `POST` | `/ask` | Ask questions against the single shared corpus; saves conversation history |
@@ -262,7 +264,11 @@ it is the authoritative interface when this summary and the code ever disagree.
 | `POST` | `/index` | Index or deduplicate a local document |
 | `POST` | `/index/folder` | Recursively index an allowlisted local folder |
 | `POST` | `/upload` | Upload a document into the single library (`201 Created`) |
+| `GET` | `/upload/progress/{job_id}` | Progress of a running upload |
 | `POST` | `/index/youtube` | Index a YouTube video or playlist into the single library |
+| `POST` | `/auth/session` | Exchange a Firebase ID token for a session cookie |
+| `GET` | `/auth/me` | The current user |
+| `POST` | `/auth/logout` | End the session |
 
 ```bash
 curl -X POST http://127.0.0.1:8000/index/youtube \
@@ -373,16 +379,20 @@ The AWS deployment guide uses one persistent EC2 VM. Caddy terminates HTTPS,
 serves the frontend, and routes same-origin API requests to FastAPI.
 
 Docker Compose runs the FastAPI backend, frontend, Redis, and Caddy. ChromaDB,
-uploaded documents, SQLite conversations, and generated images stay on the VM's
-persistent disk. This design is appropriate for the current single-VM deployment;
-those stateful services must move to managed storage before scaling across
-instances.
+SQLite conversations, and generated images stay on the VM's persistent disk.
+Original documents stay there too, or in a private S3 bucket when
+`DOCUMENTS_BUCKET` is set. This design suits a single VM; the remaining stateful
+services must move to managed storage before scaling across instances.
 
-Every pull request and push to `main` runs backend tests plus frontend lint,
-build, and production dependency audit. Deployment to AWS is currently a manual
+Every pull request, and every push to `main` or `aws`, runs backend tests plus
+frontend lint, build, and production dependency audit. Deployment to AWS is a manual
 Docker Compose step; no cloud credentials or instance identifiers are stored in
 GitHub Actions. Keep `GEMINI_API_KEY` and other runtime secrets only in the VM's
 ignored `.env.production` file.
+
+Two helper scripts reach the VM through EC2 Instance Connect, so no `.pem` file is
+needed: `deploy/vm.sh '<command>'` runs one command there, and
+`deploy/push-secrets.sh` copies the secret files and checks they arrived intact.
 
 For EC2 setup, firewall, DNS, backup, and recovery instructions, see
 [`deploy/README.md`](deploy/README.md). The CI workflow is in
@@ -487,9 +497,14 @@ PDF page ──routing ─┤
                                                      ↓
                         Boundary-aware chunks → Gemini Embeddings* → ChromaDB
                                                                         ↓
-Your Question → Gemini query rewrites → batched vector search → RRF fusion
-                                                                        ↓
-                  Gemini reranking → selected evidence → grounded answer
+Your Question → quick vector search → strong result? ── yes: fast route ──┐
+                                            │ no: slow route              │
+                                            ↓                             │
+       Gemini query rewrites → batched vector search → RRF fusion         │
+                                            ↓                             │
+                                     Gemini reranking                     │
+                                            ↓                             ↓
+                                      selected evidence → grounded answer
                                                         └→ study visual (optional)
 ```
 
@@ -507,8 +522,16 @@ Developer API.
 
 ### Retrieval behavior and current limitations
 
+- Every question starts with one quick vector search, with no text-model call. If the
+  result looks strong, its 10 passages go straight to the answer (the **fast**, or
+  `direct`, route).
+- "Strong" means all three: the best distance is at most 0.45, the best result beats the
+  second by at least 0.05, and at least 60% of results share one source. Otherwise the
+  **slow** (`expanded`) route described next runs, with two extra text-model calls.
+- In practice the fast route is rare: 9 of the 109 test questions. The second rule alone
+  blocks 78 of them (FINDINGS §100), without a measured gain (see [Evaluation](#-evaluation)).
 - Gemini keeps the original question and can generate up to nine distinct rewrites.
-- All query embeddings are sent in one batch. ChromaDB retrieves five candidates
+- All query embeddings are sent in one batch. ChromaDB retrieves 10 candidates
   per query from the shared `hindi_textbook` collection.
 - Stable chunk IDs deduplicate candidates; reciprocal rank fusion (RRF) combines
   their rankings, and a text-overlap filter removes near-copy passages.
@@ -521,9 +544,11 @@ Developer API.
   or the RRF order respectively.
 - The selected complete chunk texts are inserted into the answer prompt; the
   terminal displays only short previews.
+- Gemini cites passages by number, and the server turns each number into the real source
+  label, so a citation cannot name a page that was not retrieved.
 - There is no minimum relevance threshold or source/PDF filter. A weak or general
   question can therefore still retrieve unrelated chunks.
-- All indexed PDFs share one collection. Use `remove` to delete one source or
+- All documents share one collection, separated by `owner_id`. Use `remove` to delete one source or
   `reset` to rebuild the complete index.
 
 ## 🧪 Evaluation
@@ -537,8 +562,12 @@ python evaluate.py --top-k 10           # sweep k to see where recall saturates
 python evaluate.py --output evaluation/results_myrun.json
 python evaluate.py --retrieval-mode pipeline --output evaluation/results_pipeline.json
 python evaluate.py --retrieval-mode adaptive --output evaluation/results_adaptive.json
+python evaluate.py --retrieval-mode hybrid --output evaluation/results_hybrid.json
 python evaluate.py --generate           # ALSO generate answers; prefer evaluate_answers.py below
 ```
+
+Every run embeds each question with Gemini. `pipeline`, and `adaptive` on the slow route, also
+make two text-model calls per question. Use `--pace` to stay under a per-minute limit.
 
 Answers have their own command, split so that scoring never costs an API call:
 
@@ -554,32 +583,39 @@ minute for a per-minute limit, or change the key for a daily one). Leave out `--
 the whole dataset. The app chooses the search route for each question, as it does for real
 users, and `score` prints how many took each route; `--retrieval-mode direct` forces one for a
 comparison. An expanded question makes three text calls, so starts are 15 seconds apart.
-Answers made with another model, prompt or retrieval setting need their own `--answers` file. `score` re-resolves citations from Gemini's original text, so it also
-tests changes to the citation code. Prefer it to `evaluate.py --generate`, which saves only
+Answers made with another model, prompt or retrieval setting need their own `--answers`
+file. `score` re-resolves citations from Gemini's original text, so it also tests changes to the
+citation code. Prefer it to `evaluate.py --generate`, which saves only
 at the end and whose `citation_accuracy` cannot pass questions without an expected page.
 
 > ⚠️ `evaluate.py` does **not** read `TOP_K` from `config.py` — its `--top-k` default
 > is hardcoded to 5. Changing `config.TOP_K` alters the app's behaviour but not the
 > harness's direct mode, so pass `--top-k` explicitly when comparing direct runs.
-> Pipeline mode uses the app's adaptive 5–15 selection and ignores `--top-k`.
+> Pipeline mode uses the app's adaptive 5–15 selection and ignores `--top-k`. Adaptive mode
+> does use it, so it keeps 5 passages where the app would take 10 (fast) or 5–15 (slow).
 
 | Metric | Meaning |
 |---|---|
-| `retrieval_hit_rate` | Fraction of questions where **some** retrieved chunk was the expected source *and* page |
+| `retrieval_hit_rate` | Fraction of questions where **some** retrieved chunk was the expected source *and* page. Text and YouTube questions (30 of 86) have no usable page, so there only the source must match |
 | `mean_reciprocal_rank` | Average of `1 / rank_of_first_correct_chunk` — rewards putting the answer at rank 1, not just somewhere in the top k |
 | `mean_source_precision` | Fraction of the top-k drawn from the **expected document** — catches wrong-book contamination that hit rate and MRR structurally cannot see, because both stop counting at the first correct chunk |
+| `mean_evidence_recall` | Fraction of the exact evidence sentences found in the retrieved text. The strictest search metric |
 | `hit_rate_easy` / `hit_rate_hard` | Same metric split by question tier — see the dataset note below |
 | `mrr_*`, `source_precision_*` | Per-tier and per-language variants of the two metrics above |
 | `citation_accuracy`, `average_keyword_recall` | Generation metrics, only with `--generate` |
 | `refusal_rate_on_unanswerable`, `false_refusal_rate` | Generation metrics. Read them as a **pair**: a prompt that refuses everything scores well on the first alone |
 
-**Dataset:** `evaluation/questions_v2.json` — 52 questions across the whole corpus.
+**Dataset:** `evaluation/questions_v2.json` — 109 questions across the whole corpus
+(58 Hindi, 51 English).
 
 | tier | n | what it is for |
 |---|---|---|
-| easy | 19 | Authored from a distinctive passage. Names its own document and often repeats its answer keywords — an **upper bound**, not a grade |
-| hard | 19 | The *same* ground truth with that leakage removed; only the wording differs, so the easy→hard delta is attributable to phrasing |
-| unanswerable | 14 | No answer exists in the corpus. Tests refusal, and the retriever's distance signal |
+| easy | 22 | Authored from a distinctive passage. Names its own document and often repeats its answer keywords — an **upper bound**, not a grade |
+| hard | 64 | Worded without those giveaways, as far as possible |
+| unanswerable | 23 | No answer exists in the corpus. Tests refusal, and the retriever's distance signal |
+
+Of the 86 answerable questions, 42 were written question-first: the question came before
+looking for a passage, as with a real user.
 
 Every answerable question carries an `evidence` snippet that must be present in a chunk
 at the stated source and page, so ground truth is auditable rather than written from
@@ -592,45 +628,51 @@ python evaluation/check_leakage.py       # does a question give away its own ans
 ```
 
 `check_leakage.py` scores two leak channels — a token shared with the question's own
-`answer_keywords`, and naming the source document. It currently reports **14 of 19**
-easy questions leaking and **0 of 19** hard. Run it after adding any question; a new
-question that leaks will inflate the hit rate without improving the system.
+`answer_keywords`, and naming the source document. It currently flags 17 of 22 easy
+questions and 4 of 64 hard ones. Run it after adding any question; a new question that leaks
+will inflate the hit rate without improving the system.
 
-**Latest retrieval run** (k=5, 52 questions, 2026-08-27 — retrieval only, no generation):
+### Search results
 
-| metric | easy | hard |
-|---|---|---|
-| `retrieval_hit_rate` | 1.0 | 0.947 |
-| `mean_reciprocal_rank` | 0.961 | 0.825 |
-| `mean_source_precision` | 0.842 | 0.779 |
+109 questions, 86 of them answerable, one run per route on 2026-12-20 (FINDINGS §81, §83):
 
-Read the easy column as a ceiling and the gap as the real signal. `source_precision`
-falls further than hit rate does, because dropping the document name from a question is
-exactly what stops the retriever telling the books apart. The single hard-tier miss
-retrieved the correct document at the wrong page, so hit rate is 1.0 at *source*
-granularity and 0.947 at *page* granularity.
+| metric | fast (`direct`, top 5) | slow (`pipeline`) | hybrid (BM25 + vector) |
+|---|---:|---:|---:|
+| right place in the top 5 | **82 / 86** | 80 / 86 | 78 / 86 |
+| `mean_reciprocal_rank` | **0.862** | 0.853 | 0.723 |
+| `mean_source_precision` | 0.800 | 0.800 | 0.651 |
+| `mean_evidence_recall` | 0.779 | 0.826 | 0.651 |
+| average search time | **0.5 s** | 6.8 s | 0.6 s |
 
-**Adaptive pipeline comparison** (52 matching questions, 2026-08-30):
+- **The app's own route scores 80 / 86** (MRR 0.859). This combines the two saved runs by the
+  router's rules; it was not run separately.
+- The slow route gained no question and took about 13 times as long. Its higher evidence recall
+  comes with more passages (6.0 against 5.0), so that is not a clean win. A two-question gap can
+  be chance.
+- Hybrid search is available for experiments, but the app does not use it.
 
-| metric | direct top-5 | planner + RRF + Gemini 3.5 reranker |
-|---|---:|---:|
-| `retrieval_hit_rate` | 0.9737 | 0.9737 |
-| `mean_reciprocal_rank` | 0.8925 | 0.8728 |
-| `mean_source_precision` | 0.8105 | 0.8298 |
-| hard `mean_source_precision` | 0.7789 | 0.8333 |
-| average retrieval latency | 1.116s | 5.066s |
-| average selected chunks | 5.0 | 5.654 |
+### Answer results
 
-The adaptive workflow preserves recall and improves source purity, especially on hard
-questions, but it does not dominate the simpler baseline: overall rank quality is lower
-and retrieval is about 4.54× slower. Treat it as a precision/context tradeoff pending
-answer-quality evaluation, not as an unconditional robustness improvement.
+The same 109 questions on 2026-12-22, answered by `gemini-3.5-flash-lite` (FINDINGS §91, §92):
+
+| check | result |
+|---|---:|
+| citations that match a retrieved passage | 265 / 265 |
+| easy / hard answers citing an expected place | 20 / 22, 57 / 64 |
+| unanswerable questions flagged as such | 20 / 23 |
+| answered in the question's language | 109 / 109 |
+| claims supported by the passages (LLM judge) | 321 / 323 |
+| cited claims supported by a passage they cite (LLM judge) | 319 / 322 |
+
+> ⚠️ **These answers were made on the fast route with 5 passages**, forced by the test at the time.
+> The live app takes the slow route for most questions, and its answers have not been measured yet.
 
 > ⚠️ **Read the flagged claims, not just the faithfulness score.** `judge` asks a second model
 > whether the retrieved passages support each claim, and the code verifies the passage quote it
 > gives. The judge is the same small model that writes the answers (larger ones allow 20 free
-> requests a day). It gets 17 of 18 known verdicts right, but on real answers it missed the one
-> clear error found by hand and raised two false alarms (FINDINGS §89).
+> requests a day). It gets 17 of 18 known verdicts right, but across 44 answers read by hand it
+> caught 3 of 5 real problems and raised 3 false alarms (FINDINGS §90). It runs only in tests,
+> never on live answers.
 
 Measured results, and which of them are reproducible from this repository versus
 carried over from a separate session, are tracked in **[FINDINGS.md](FINDINGS.md)**.
@@ -643,7 +685,8 @@ Text-extraction investigations live in **[OCR_NOTES.md](OCR_NOTES.md)**.
 ## ✅ Verification Before a Demo
 
 The unit tests mock external model calls, so they validate application behavior
-without spending Gemini or OCR quota:
+without spending Gemini or OCR quota. They run with a fake Gemini key, so a missing mock
+fails instead of calling the API:
 
 ```bash
 .venv/bin/python -m unittest discover
@@ -662,15 +705,26 @@ RAG/
 ├── app.py              # CLI interface (main entry point)
 ├── dev.py              # Unified backend/frontend development supervisor
 ├── api.py              # FastAPI web interface (/ask, /index, /health)
+├── backend/api/        # Request/response models and file helpers for api.py
+├── auth.py             # Firebase sessions and authorization
+├── owner_scope.py      # Which libraries a request may read
+├── rate_limit.py       # Redis-backed admission control
+├── grant_admin.py      # Grant or revoke the administrator claim
 ├── config.py           # Configuration & constants
 ├── llm_client.py       # Gemini Developer API client factory
 ├── ocr_engine.py       # PDF → text, per-page routing + selectable OCR
 ├── text_quality.py     # Scores the text layer to pick direct vs OCR
 ├── indexer.py          # Text → chunks → embeddings → ChromaDB
+├── document_ingester.py # Shared PDF/TXT/Markdown ingestion and duplicate detection
+├── document_storage.py # Original documents in a private S3 bucket (optional)
 ├── youtube_ingester.py # YouTube metadata + transcript → timestamped chunks
 ├── retriever.py        # Semantic search in ChromaDB
-├── retrieval_pipeline.py # Query rewrites → fusion → reranking
+├── retrieval_pipeline.py # Fast/slow router, query rewrites → fusion → reranking
+├── bm25_index.py       # In-memory keyword search for hybrid experiments
+├── question_language.py # Picks the answer language in code, before Gemini is called
 ├── rag_engine.py       # Grounded text, web, and image generation
+├── citation_sources.py # Turns cited passage numbers into real source labels
+├── conversation_memory.py # Bounded chat context and follow-up detection
 ├── conversation_store.py # Persistent conversation and generated-image metadata
 ├── evaluate.py         # Retrieval evaluation harness (hit rate, MRR, source precision)
 ├── evaluate_answers.py # Resumable answer generation, offline scoring, faithfulness judging
@@ -682,10 +736,13 @@ RAG/
 ├── OCR_NOTES.md        # Text-extraction issues log: routing, legacy fonts, corrupt layers
 ├── AGENTS.md           # Working conventions for AI-assisted sessions on this repo
 ├── frontend/           # Vinext/React interface and contributor README
+├── tests/              # Backend unit tests (external services mocked)
+├── deploy/             # AWS guide, release script, and VM helper scripts
 ├── evaluation/
 │   ├── questions_v2.json      # Eval dataset (easy / hard / unanswerable tiers)
 │   ├── verify_questions.py    # Audits ground truth against what is actually indexed
-│   └── check_leakage.py       # Flags questions that give away their own answer
+│   ├── check_leakage.py       # Flags questions that give away their own answer
+│   └── judge_controls.json    # Claims with known verdicts, to test the judge itself
 │                              # results_*.json are written locally, not committed
 ├── data/               # Drop your PDFs here
 └── chroma_db/          # Vector database (auto-created)
@@ -702,7 +759,7 @@ in `.env` as shown in `.env.example`:
 | `CHUNK_OVERLAP` | 100 | **Minimum** overlap between chunks (floor) |
 | `MAX_CHUNK_OVERLAP` | 250 | **Maximum** overlap between chunks (ceiling). Takes precedence over the floor — prevents one long sentence being copied whole into the next chunk |
 | `MIN_CHUNK_LENGTH` | 50 | Skip chunks shorter than this |
-| `TOP_K` | 10 | Fixed cutoff for explicit `top_k` calls and evaluation |
+| `TOP_K` | 10 | Passages from the quick search, and so the fast route's passage count |
 | `ADAPTIVE_ROUTER_ENABLED` | `1` | Probe direct retrieval first, then expand uncertain document questions |
 | `ADAPTIVE_MAX_DISTANCE` | `0.45` | Maximum direct top-result distance for the confident route |
 | `ADAPTIVE_MIN_MARGIN` | `0.05` | Minimum distance gap between the first and second direct results |
@@ -716,6 +773,7 @@ in `.env` as shown in `.env.example`:
 | `MAX_CONTEXT_CHUNKS` | 15 | Maximum passages selected for a normal app question |
 | `NEAR_DUPLICATE_OVERLAP` | 0.85 | Three-word-shingle containment threshold for near-copy removal |
 | `OCR_BACKEND` | `ocr_space` | `ocr_space` (Tesseract as backup), local `tesseract` only, or `gemini` |
+| `OCR_SPACE_API_KEY` | unset | OCR.space key; without it, every scanned page goes to Tesseract |
 | `OCR_MAX_WORKERS` | backend-specific | Concurrent OCR calls/processes; defaults to two for OCR.space, one for Gemini, or up to four for Tesseract |
 | `PDF_DPI` | 300 | Resolution used when rasterizing pages for any OCR backend |
 | `TESSERACT_LANG` | `eng+hin+san` | OCR languages (English + Hindi + Sanskrit) |
@@ -723,6 +781,9 @@ in `.env` as shown in `.env.example`:
 | `LAYER_CHECK_MIN_SIMILARITY` | 0.4 | Median OCR-vs-layer similarity below this → distrust the layer and OCR the whole document |
 | `EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model |
 | `LLM_MODEL` | `gemini-3.5-flash-lite` | Generation and query-planning model |
+| `DOCUMENTS_BUCKET` | unset | Private S3 bucket for original documents; unset keeps them in `data/` |
+| `AWS_REGION` | `ap-south-1` | Region of that bucket |
+| `DOCUMENT_URL_TTL_S` | `900` | Lifetime of a document link in seconds, from 60 to 3600 |
 | `RAG_RATE_LIMIT_ENABLED` | `0` | Enable Redis-backed admission control; set to `1` for public deployment |
 | `REDIS_URL` | unset | Managed Redis connection URL, required when admission control is enabled |
 | `FIREBASE_PROJECT_ID` | unset | Firebase project whose sign-ins the API accepts |
