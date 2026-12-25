@@ -21,9 +21,9 @@ API key and are subject to its current quotas and billing settings.
 
 ## README index
 
-- [Quick Start](#quick-start)
+- [Quick Start](#-quick-start)
 - [Index a PDF](#5-index-a-pdf)
-- [Index a YouTube source](#5b-index-a-youtube-video-playlist-or-channel)
+- [Index a YouTube source](#5b-index-a-youtube-video-or-playlist)
 - [CLI commands](#-cli-commands)
 - [Web API and Swagger](#-web-api-and-swagger)
 - [React web interface](#-react-web-interface)
